@@ -28,11 +28,14 @@ Cabe Rawit Merah, Minyak Goreng Kemasan Premium.
 ```
 sql/01_check_raw.sql          pemeriksaan data mentah (read-only)
 sql/02_build_clean.sql        analytics.harga_clean_harian, idempoten
-sql/03_metabase_queries.sql   6 query kartu Metabase
+sql/03_metabase_queries.sql   15 query kartu dashboard Metabase (blok -- @kunci)
+sql/04_build_anomali.sql      analytics.anomali_harga (indikator anomali IPA), idempoten
 pipeline/db.py                koneksi + query
 pipeline/forecast.py          model, evaluasi, prediksi
 pipeline/narrate.py           ringkasan LLM + pemeriksa angka
 pipeline/run.py               CLI
+scripts/build_dashboard.py    bangun/perbarui dashboard Metabase lewat API
+assets/jatim_kabkota.json     batas 38 kab/kota Jawa Timur (BIG 2026), kunci = kode BPS
 tests/                        uji unit tanpa database
 ```
 
@@ -52,11 +55,20 @@ python -m pipeline.run narrate
 Metabase:
 
 ```bash
-docker compose up -d metabase
+docker compose up -d          # metabase + geo (penyaji GeoJSON untuk peta)
 ```
 
-Buka `http://localhost:3000`, sambungkan ke Postgres lewat `host.docker.internal:5432`,
-lalu tempel query dari `sql/03_metabase_queries.sql`.
+Sekali saja di `http://localhost:3000`: buat akun admin, tambahkan database PostgreSQL
+bernama `Siskaperbapo (Postgres Elysia)` (host `host.docker.internal`, port 5432), daftarkan
+peta kustom `jatim_kabkota` (URL `http://geo/jatim_kabkota.json`, kunci `kode`, nama `nama`),
+lalu buat API key di Admin > Authentication > API keys. Setelah itu:
+
+```bash
+python scripts/build_dashboard.py --key-file <file-berisi-api-key>
+```
+
+Script ini idempoten: kartu dicocokkan per nama, dashboard (4 tab, filter komoditas)
+ditulis ulang utuh.
 
 ## Metode forecast
 
@@ -71,6 +83,18 @@ harian dan mingguan, rata-rata 7 hari, volatilitas 30 hari, hari dalam minggu, b
   dan `ma7` (rata-rata 7 hari).
 - Metrik: MAE, MAPE, MASE (dibagi rata-rata |y - y_t-7| di data latih; MASE < 1 berarti
   mengalahkan seasonal naive), dan bias.
+
+## Indikator anomali harga (IPA)
+
+Adaptasi Indicator of Food Price Anomalies FAO GIEWS / SDG 2.c.1. Laju tumbuh majemuk
+kuartalan (91 hari) dan tahunan (365 hari) dari rata-rata bergerak 30 hari, distandarkan
+terhadap riwayat deretnya sendiri, lalu IPA = 0,4 x kuartalan + 0,6 x tahunan.
+Status: normal < 0,5 <= waspada < 1 <= siaga.
+
+Bedanya dengan FAO (wajib disebut di laporan): FAO memakai data bulanan minimal 5 tahun dan
+menstandarkan per bulan kalender dengan bobot; di sini data harian +-3 tahun, jadi
+standardisasi memakai seluruh riwayat deret tanpa bobot. Akibatnya kenaikan musiman ikut
+terbaca sebagai anomali, dan harga yang sedang turun dari puncak bisa tetap berstatus siaga.
 
 ## Ringkasan berbantuan LLM
 

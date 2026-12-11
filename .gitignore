@@ -13,3 +13,4 @@ metabase-data/
 
 # Log lokal
 *.log
+.playwright-mcp/

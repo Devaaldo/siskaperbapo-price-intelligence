@@ -20,6 +20,15 @@ def step_clean(conn) -> None:
     )
     print(f"harga_clean_harian: {int(n['total'][0]):,} baris ({int(n['fokus'][0]):,} baris fokus)")
 
+    db.execute_script(conn, ROOT / "sql" / "04_build_anomali.sql")
+    s = db.query_df(
+        conn,
+        "select status, count(*) as n from analytics.anomali_harga "
+        "where tanggal = (select max(tanggal) from analytics.anomali_harga) and fokus "
+        "group by status order by status",
+    )
+    print("anomali_harga, tanggal terakhir, 5 komoditas fokus:", dict(zip(s["status"], s["n"])))
+
 
 def step_forecast(conn) -> None:
     evaluasi, prediksi = forecast.run(conn)

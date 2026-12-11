@@ -1,77 +1,174 @@
 -- 03_metabase_queries.sql
--- Native query untuk kartu Metabase. Ganti nilai komoditas sesuai kebutuhan.
+-- Native query untuk dashboard Metabase "Siskaperbapo Price Intelligence" (v2).
+-- Tiap blok diawali "-- @kunci"; scripts/build_dashboard.py membaca blok ini.
+-- {{komoditas}} = variabel teks yang diisi filter dashboard (default Cabe Rawit Merah / kg).
 
--- 1. KPI terbaru per komoditas fokus (kartu ringkasan).
-with terbaru as (
-    select distinct on (komoditas) komoditas, tanggal
+-- @harga_provinsi
+-- Rata-rata harga provinsi per hari, 90 hari terakhir (smart scalar: angka terakhir + perubahan).
+select tanggal, round(avg(harga)::numeric) as harga_rata_provinsi
+from analytics.harga_clean_harian
+where komoditas = {{komoditas}}
+  and harga is not null
+  and tanggal > (select max(tanggal) from analytics.harga_clean_harian) - 90
+group by tanggal
+order by tanggal;
+
+-- @perubahan_30
+-- Perubahan harga rata-rata provinsi terhadap 30 hari sebelumnya (%).
+with d as (
+    select tanggal, avg(harga) as h
     from analytics.harga_clean_harian
-    where fokus
-    order by komoditas, tanggal desc
+    where komoditas = {{komoditas}} and harga is not null
+    group by tanggal
+)
+select round(((select h from d order by tanggal desc limit 1)
+            / nullif((select h from d where tanggal = (select max(tanggal) from d) - 30), 0) - 1)::numeric * 100, 1)
+       as perubahan_30_hari_persen;
+
+-- @koefisien_variasi
+-- Disparitas antar kab/kota pada tanggal terakhir: simpangan baku / rata-rata (%).
+select round((stddev_samp(harga) / nullif(avg(harga), 0) * 100)::numeric, 1) as koefisien_variasi_persen
+from analytics.harga_clean_harian
+where komoditas = {{komoditas}}
+  and harga is not null
+  and tanggal = (select max(tanggal) from analytics.harga_clean_harian);
+
+-- @jumlah_siaga
+-- Jumlah kab/kota berstatus siaga (IPA >= 1) pada tanggal terakhir.
+select count(*) filter (where status = 'siaga') as kabkota_siaga
+from analytics.anomali_harga
+where komoditas = {{komoditas}}
+  and tanggal = (select max(tanggal) from analytics.anomali_harga);
+
+-- @matriks_anomali
+-- Status IPA tiap kab/kota x 5 komoditas fokus, tanggal terakhir. Teks status selalu tampil,
+-- warna hanya penanda tambahan.
+select kabkota,
+       replace(replace(replace(komoditas, ' / kg', ''), ' / liter', ''), ' Kemasan Premium', '') as komoditas,
+       coalesce(status || ' · ' || replace(to_char(ipa, 'FM990.00'), '.', ','), 'n/a') as status_ipa
+from analytics.anomali_harga
+where fokus
+  and tanggal = (select max(tanggal) from analytics.anomali_harga)
+order by kabkota, komoditas;
+
+-- @kpi_fokus
+-- Harga terbaru per komoditas fokus dan perubahan 7 hari.
+with terbaru as (
+    select max(tanggal) as tanggal from analytics.harga_clean_harian
 ),
 snapshot as (
-    select c.komoditas, c.tanggal,
-           avg(c.harga)                                  as harga_rata_provinsi,
-           avg(c.lag_7)                                  as harga_7_hari_lalu,
-           count(*) filter (where c.harga is not null)    as kabkota_disurvei
-    from analytics.harga_clean_harian c
-    join terbaru t on t.komoditas = c.komoditas and t.tanggal = c.tanggal
-    group by c.komoditas, c.tanggal
+    select c.komoditas,
+           avg(c.harga)                               as harga_rata_provinsi,
+           avg(c.lag_7)                               as harga_7_hari_lalu,
+           count(*) filter (where c.harga is not null) as kabkota_disurvei
+    from analytics.harga_clean_harian c, terbaru t
+    where c.fokus and c.tanggal = t.tanggal
+    group by c.komoditas
 )
-select komoditas, tanggal,
-       round(harga_rata_provinsi)                                            as harga_rata,
-       round((harga_rata_provinsi - harga_7_hari_lalu) / nullif(harga_7_hari_lalu, 0) * 100, 1)
-                                                                             as perubahan_7_hari_persen,
+select komoditas,
+       round(harga_rata_provinsi::numeric) as harga_rata,
+       round(((harga_rata_provinsi - harga_7_hari_lalu) / nullif(harga_7_hari_lalu, 0) * 100)::numeric, 1)
+           as perubahan_7_hari_persen,
        kabkota_disurvei
 from snapshot
 order by komoditas;
 
--- 2. Tren 180 hari terakhir digabung dengan forecast 30 hari ke depan.
---    hasil_forecast hanya berisi prediksi; harga aktual selalu diambil dari tabel bersih.
-select tanggal, komoditas, harga as harga_aktual, null::double precision as harga_prediksi, 'aktual' as jenis
+-- @tren_forecast
+-- 180 hari aktual + 30 hari prediksi, rata-rata provinsi per tanggal.
+-- hasil_forecast hanya berisi prediksi; harga aktual selalu dari tabel bersih.
+select tanggal, round(avg(harga)::numeric) as harga_aktual, null::numeric as harga_prediksi
 from analytics.harga_clean_harian
-where fokus
-  and komoditas = 'Cabe Rawit Merah / kg'
-  and tanggal > (select max(tanggal) - interval '180 days' from analytics.harga_clean_harian)
+where komoditas = {{komoditas}}
   and harga is not null
+  and tanggal > (select max(tanggal) - interval '180 days' from analytics.harga_clean_harian)
+group by tanggal
 union all
-select tanggal_prediksi as tanggal, komoditas, null, yhat, 'prediksi'
+select tanggal_prediksi, null, round(avg(yhat)::numeric)
 from analytics.hasil_forecast
-where komoditas = 'Cabe Rawit Merah / kg'
+where komoditas = {{komoditas}}
+group by tanggal_prediksi
 order by tanggal;
 
--- 3. Peta disparitas: harga terakhir tiap kab/kota dan selisihnya terhadap rata-rata provinsi.
-select distinct on (c.kabkota)
-       c.kabkota, c.kode_kabupaten_kota,
-       round(c.harga)                                                    as harga,
-       round(c.harga - c.harga_prov)                                     as selisih_vs_provinsi,
-       round((c.harga - c.harga_prov) / nullif(c.harga_prov, 0) * 100, 1) as selisih_persen
-from analytics.harga_clean_harian c
-where c.fokus
-  and c.komoditas = 'Cabe Rawit Merah / kg'
-  and c.harga is not null
-order by c.kabkota, c.tanggal desc;
+-- @pola_musiman
+-- Rata-rata provinsi per minggu ISO, satu garis per tahun. 2023 hanya berisi Okt-Des, jadi tidak dipakai.
+select extract(week from tanggal)::int        as minggu_ke,
+       extract(isoyear from tanggal)::int::text as tahun,
+       round(avg(harga)::numeric)             as harga
+from analytics.harga_clean_harian
+where komoditas = {{komoditas}}
+  and harga is not null
+  and extract(isoyear from tanggal) >= 2024
+group by 1, 2
+order by 2, 1;
 
--- 4. Ranking volatilitas 30 hari terakhir (simpangan baku return harian).
-select distinct on (c.kabkota)
-       c.kabkota, round(c.std_ret_30 * 100, 2) as volatilitas_persen_30_hari
-from analytics.harga_clean_harian c
-where c.fokus
-  and c.komoditas = 'Cabe Rawit Merah / kg'
-  and c.std_ret_30 is not null
-order by c.kabkota, c.tanggal desc;
+-- @peta_harga
+-- Harga terakhir yang tersurvei per kab/kota (kode BPS = kunci peta).
+select distinct on (kabkota)
+       kode_kabupaten_kota as kode, kabkota, round(harga::numeric) as harga
+from analytics.harga_clean_harian
+where komoditas = {{komoditas}}
+  and harga is not null
+order by kabkota, tanggal desc;
 
--- 5. Ringkasan AI terbaru beserta status pemeriksaan angka.
+-- @selisih_provinsi
+-- Selisih harga terakhir tiap kab/kota terhadap rata-rata provinsi (%).
+select kabkota, selisih_persen
+from (
+    select distinct on (kabkota)
+           kabkota,
+           round(((harga - harga_prov) / nullif(harga_prov, 0) * 100)::numeric, 1) as selisih_persen
+    from analytics.harga_clean_harian
+    where komoditas = {{komoditas}}
+      and harga is not null
+    order by kabkota, tanggal desc
+) s
+order by selisih_persen desc;
+
+-- @sebaran_bulanan
+-- Sebaran harga rata-rata bulanan 38 kab/kota, 18 bulan terakhir (satu titik = satu kab/kota).
+select to_char(date_trunc('month', tanggal), 'YYYY-MM') as bulan,
+       kabkota,
+       round(avg(harga)::numeric) as harga
+from analytics.harga_clean_harian
+where komoditas = {{komoditas}}
+  and harga is not null
+  and tanggal >= date_trunc('month', (select max(tanggal) from analytics.harga_clean_harian)) - interval '17 months'
+group by 1, 2
+order by 1, 2;
+
+-- @volatilitas_vs_harga
+-- Per kab/kota, 90 hari terakhir: harga rata-rata vs volatilitas (simpangan baku return harian).
+select kabkota,
+       round(avg(harga)::numeric)                  as harga_rata_90_hari,
+       round((avg(std_ret_30) * 100)::numeric, 2)  as volatilitas_persen
+from analytics.harga_clean_harian
+where komoditas = {{komoditas}}
+  and tanggal > (select max(tanggal) from analytics.harga_clean_harian) - 90
+group by kabkota
+having count(harga) > 0;
+
+-- @kurva_mase
+-- MASE per horizon 1-30 untuk tiap model (garis acuan 1 = setara seasonal naive).
+select horizon, model, round(mase::numeric, 3) as mase
+from analytics.evaluasi_model
+where cutoff = (select max(cutoff) from analytics.evaluasi_model)
+order by horizon, model;
+
+-- @akurasi_model
+-- Akurasi model pada jendela uji 30 hari terakhir.
+select horizon, model, n_obs,
+       round(mae::numeric)       as mae,
+       round(mape::numeric, 2)   as mape_persen,
+       round(mase::numeric, 3)   as mase,
+       round(bias::numeric)      as bias
+from analytics.evaluasi_model
+where horizon in (7, 14, 30)
+  and cutoff = (select max(cutoff) from analytics.evaluasi_model)
+order by horizon, model;
+
+-- @ringkasan_ai
+-- Ringkasan AI terbaru beserta status pemeriksaan angka.
 select komoditas, tanggal, narasi, status, percobaan, model
 from analytics.ai_ringkasan
 where tanggal = (select max(tanggal) from analytics.ai_ringkasan)
 order by komoditas;
-
--- 6. Akurasi model pada jendela uji 30 hari terakhir.
-select horizon, model, n_obs,
-       round(mae)                as mae,
-       round(mape::numeric, 2)   as mape_persen,
-       round(mase::numeric, 3)   as mase,
-       round(bias)               as bias
-from analytics.evaluasi_model
-where horizon in (7, 14, 30)
-order by horizon, model;
