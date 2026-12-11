@@ -23,7 +23,9 @@ FOKUS = ["Cabe Rawit Merah / kg", "Bawang Merah / kg", "Beras Premium / kg",
 
 # Palet: slot kategorikal tervalidasi (skill dataviz, validate_palette.js) dan status tetap.
 BIRU, ORANYE, AQUA, KUNING, MAGENTA = "#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac"
-WASPADA, KRITIS = "#fbb315", "#dc3c3d"
+# Tint pastel khusus conditional formatting tabel Metabase (di-blend 0,65 alpha di atas putih):
+# #fde293 -> #feecb9 (kontras 9,7:1 AAA), #f8b8b8 -> #fad1d1 (kontras 8,2:1 AAA).
+WASPADA, KRITIS = "#fde293", "#f8b8b8"
 SEKUENSIAL_BIRU = ["#cce3fd", "#84b9f3", "#338ced", "#2370cd", "#0e3d7e"]
 
 TAB_RINGKASAN, TAB_TREN, TAB_DISPARITAS, TAB_MODEL = -1, -2, -3, -4
