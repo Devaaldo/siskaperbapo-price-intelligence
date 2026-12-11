@@ -26,6 +26,11 @@ BIRU, ORANYE, AQUA, KUNING, MAGENTA = "#257de0", "#f47230", "#00b894", "#f2a600"
 # #fde293 -> #feecb9 (kontras 9,7:1 AAA), #f8b8b8 -> #fad1d1 (kontras 8,2:1 AAA).
 WASPADA, KRITIS = "#fde293", "#f8b8b8"
 SEKUENSIAL_BIRU = ["#cce3fd", "#84b9f3", "#338ced", "#2370cd", "#0e3d7e"]
+HIJAU = "#008a17"
+# 6 slot ini lolos validate_palette.js (CVD adjacent ΔE >= 11,8); legenda + tabel akurasi jadi relief kontras
+WARNA_MODEL = {m: {"color": c, "line.marker_enabled": False} for m, c in (
+    ("lightgbm_delta", BIRU), ("naive", ORANYE), ("seasonal_naive", AQUA),
+    ("ma7", KUNING), ("lightgbm", MAGENTA), ("kombinasi", HIJAU))}
 
 TAB_RINGKASAN, TAB_TREN, TAB_DISPARITAS, TAB_MODEL = -1, -2, -3, -4
 TABS = [(TAB_RINGKASAN, "Ringkasan"), (TAB_TREN, "Tren & forecast"),
@@ -120,25 +125,33 @@ KARTU = {
          "graph.y_axis.title_text": "Volatilitas harian (%)",
          "series_settings": {"volatilitas_persen": {"color": BIRU}}}, TAB_DISPARITAS, (17, 12, 12, 9)),
     "kurva_mase": (
-        "MASE per horizon (kecil = lebih baik)", "MAE dibagi rata-rata perubahan harga harian di data latih "
-        "(Hyndman & Koehler 2006). Garis 1 = galat setara menebak harga kemarin di data latih; wajar dilewati "
-        "pada horizon panjang. Jendela uji 30 hari terakhir, semua komoditas fokus dan kab/kota. "
-        "Tidak mengikuti filter komoditas.", "line",
+        "MASE per horizon, rata-rata 12 jendela uji (kecil = lebih baik)",
+        "MAE dibagi rata-rata perubahan harga harian di data latih (Hyndman & Koehler 2006). Garis 1 = "
+        "galat setara menebak harga kemarin di data latih; wajar dilewati pada horizon panjang. Evaluasi "
+        "rolling-origin: 12 jendela uji 30 hari yang tidak tumpang tindih. Tidak mengikuti filter komoditas.",
+        "line",
         {"graph.dimensions": ["horizon", "model"], "graph.metrics": ["mase"],
          "graph.show_goal": True, "graph.goal_value": 1, "graph.goal_label": "naive 1 hari (data latih)",
          "graph.x_axis.title_text": "Horizon (hari)", "graph.y_axis.title_text": "MASE",
-         "series_settings": {m: {"color": c, "line.marker_enabled": False} for m, c in (
-             ("lightgbm_delta", BIRU), ("naive", ORANYE), ("seasonal_naive", AQUA),
-             ("ma7", KUNING), ("lightgbm", MAGENTA))}},
+         "series_settings": WARNA_MODEL},
         TAB_MODEL, (0, 0, 14, 10)),
     "akurasi_model": (
-        "Akurasi model pada horizon 7, 14, 30 hari", "MAE dan bias dalam rupiah; MAPE dalam persen.", "table",
+        "Akurasi pada horizon 7, 14, 30 hari", "Rata-rata 12 jendela uji. MAE dan bias dalam rupiah, MAPE "
+        "dalam persen. Kolom dipakai menandai model yang menghasilkan ramalan saat ini.", "table",
         {"column_settings": {
-            '["name","n_obs"]': {"column_title": "Jumlah observasi"},
+            '["name","jendela_uji"]': {"column_title": "Jendela uji"},
             '["name","mae"]': {"column_title": "MAE (Rp)"},
             '["name","mape_persen"]': {"column_title": "MAPE (%)"},
             '["name","mase"]': {"column_title": "MASE", "decimals": 3},
-            '["name","bias"]': {"column_title": "Bias (Rp)"}}}, TAB_MODEL, (0, 14, 10, 10)),
+            '["name","bias"]': {"column_title": "Bias (Rp)"},
+            '["name","dipakai"]': {"column_title": "Dipakai"}}}, TAB_MODEL, (0, 14, 10, 10)),
+    "akurasi_komoditas": (
+        "Rata-rata meleset (rupiah) per horizon untuk komoditas terpilih",
+        "MAE per horizon, rata-rata 12 jendela uji, untuk komoditas di filter.", "line",
+        {"graph.dimensions": ["horizon", "model"], "graph.metrics": ["mae_rupiah"],
+         "graph.x_axis.title_text": "Horizon (hari)", "graph.y_axis.title_text": "Rp",
+         "series_settings": WARNA_MODEL},
+        TAB_MODEL, (10, 0, 24, 9)),
 }
 PAKAI_FILTER = {k for k in KARTU if k not in ("matriks_anomali", "kpi_fokus", "ringkasan_ai",
                                               "kurva_mase", "akurasi_model")}

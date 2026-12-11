@@ -100,6 +100,7 @@ def test_dag_konfigurasi_dan_urutan_task():
     urutan = [
         "cek_data_mentah",
         "bangun_clean_dan_anomali",
+        "evaluasi_rolling",
         "jalankan_forecast",
         "buat_ringkasan_ai",
     ]

@@ -74,6 +74,11 @@ def siskaperbapo_price_intelligence():
     def bangun_clean_dan_anomali() -> None:
         _jalankan("step_clean")
 
+    @task(execution_timeout=timedelta(hours=1))
+    def evaluasi_rolling() -> None:
+        # 12 jendela uji x 30 horizon, +-30 menit
+        _jalankan("step_evaluate")
+
     @task
     def jalankan_forecast() -> None:
         _jalankan("step_forecast")
@@ -82,7 +87,8 @@ def siskaperbapo_price_intelligence():
     def buat_ringkasan_ai() -> None:
         _jalankan("step_narrate")
 
-    cek_data_mentah() >> bangun_clean_dan_anomali() >> jalankan_forecast() >> buat_ringkasan_ai()
+    (cek_data_mentah() >> bangun_clean_dan_anomali() >> evaluasi_rolling()
+     >> jalankan_forecast() >> buat_ringkasan_ai())
 
 
 siskaperbapo_price_intelligence()

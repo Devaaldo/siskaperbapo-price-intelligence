@@ -28,15 +28,15 @@ Cabe Rawit Merah, Minyak Goreng Kemasan Premium.
 ```
 sql/01_check_raw.sql          pemeriksaan data mentah (read-only)
 sql/02_build_clean.sql        analytics.harga_clean_harian, idempoten
-sql/03_metabase_queries.sql   15 query kartu dashboard Metabase (blok -- @kunci)
+sql/03_metabase_queries.sql   16 query kartu dashboard Metabase (blok -- @kunci)
 sql/04_build_anomali.sql      analytics.anomali_harga (indikator anomali IPA), idempoten
 pipeline/db.py                koneksi + query
-pipeline/forecast.py          model, evaluasi, prediksi
+pipeline/forecast.py          model, evaluasi rolling-origin, pemilihan model, prediksi
 pipeline/narrate.py           ringkasan LLM + pemeriksa angka
 pipeline/run.py               CLI
 scripts/build_dashboard.py                     bangun/perbarui dashboard Metabase lewat API
 notebooks/01_eda_dan_evaluasi_forecast.ipynb   audit DWH, EDA, IPA, uji DM HLN, prediksi & narasi
-dags/siskaperbapo_price_intelligence.py        DAG Airflow 3 (4 task harian: cek mentah s.d. narasi)
+dags/siskaperbapo_price_intelligence.py        DAG Airflow 3 (5 task harian: cek mentah s.d. narasi)
 Dockerfile.airflow                             image Airflow 3.3.2 dengan libgomp1 & dependensi pipeline
 assets/jatim_kabkota.json                      batas 38 kab/kota Jawa Timur (BIG 2026), kunci = kode BPS
 tests/                                         uji unit tanpa database (pipeline + struktur DAG)
@@ -49,8 +49,9 @@ Dijalankan di PC Elysia (tempat Postgres-nya). Butuh Python 3.11+ dengan
 
 ```bash
 cp .env.example .env      # isi PGPASSWORD, LLM_BASE_URL, LLM_API_KEY
-python -m pipeline.run clean
-python -m pipeline.run forecast
+python -m pipeline.run clean      # harga_clean_harian + anomali_harga
+python -m pipeline.run evaluate   # rolling-origin 12 jendela, +-35 menit
+python -m pipeline.run forecast   # ramalan 30 hari, model per horizon dari hasil evaluate
 python -m pipeline.run narrate
 # atau sekaligus: python -m pipeline.run all
 ```
@@ -85,17 +86,43 @@ docker compose --profile airflow up -d --build   # Airflow UI di http://localhos
 Satu model LightGBM per horizon h (1-30 hari), dilatih pada 190 deret sekaligus dengan
 `komoditas` dan `kabkota_id` sebagai fitur kategorikal. Fitur: harga di hari origin, lag
 1/7/30 hari, selisih harian dan mingguan, rata-rata 7 hari, volatilitas 30 hari, hari dalam
-minggu, bulan.
+minggu, bulan, dan **kalender hari besar di tanggal target**: jarak ke Idulfitri (dipotong 60
+hari) dan sejak Idulfitri (30), ke Iduladha (30), ke Natal (30) dan sejak Natal (14). Tanggal
+hari besar dari SKB 3 Menteri, jadi fitur ini ex-ante: sudah diketahui saat meramal. Data latih
+hanya memakai origin yang targetnya jatuh sebelum jendela uji.
 
-- Uji: 30 hari terakhir dipakai sebagai jendela uji, data latih hanya origin yang targetnya
-  jatuh sebelum jendela uji (tidak ada kebocoran).
-- Lima model dibandingkan di baris uji yang sama: `lightgbm` (level harga), `lightgbm_delta`
-  (selisih terhadap harga terakhir), `naive` (harga terakhir yang diketahui di hari origin),
-  `seasonal_naive` (harga di hari yang sama pada pekan terakhir yang sudah lewat,
-  t+h-7*ceil(h/7)), dan `ma7` (rata-rata 7 hari sampai origin).
-- Metrik: MAE, MAPE, bias, dan MASE (Hyndman & Koehler 2006): MAE dibagi rata-rata
-  |harga_t - harga_t-1| tiap deret di periode latih. Skalanya sama untuk semua horizon, jadi
-  MASE wajar naik seiring horizon; bandingkan antar model di horizon yang sama.
+Enam model dibandingkan di baris uji yang sama:
+
+| Model | Ramalan untuk t+h |
+|---|---|
+| `lightgbm` | LightGBM pada level harga |
+| `lightgbm_delta` | harga terakhir + LightGBM pada selisihnya (penawar jebakan lag-1) |
+| `naive` | harga terakhir yang diketahui di hari origin t |
+| `seasonal_naive` | harga di hari yang sama pada pekan terakhir yang sudah lewat, t+h-7*ceil(h/7) |
+| `ma7` | rata-rata 7 hari sampai t |
+| `kombinasi` | rata-rata `naive` dan `lightgbm_delta`, bobot sama |
+
+**Evaluasi rolling-origin** (Tashman 2000): 12 jendela uji 30 hari yang tidak tumpang tindih,
+mundur dari tanggal data terakhir, sehingga mencakup +-360 hari dan semua musim. Untuk deret
+yang tidak stasioner, holdout berulang di banyak periode memberi taksiran akurasi yang paling
+bisa dipercaya (Cerqueira dkk. 2020); satu jendela uji bisa memberi kesimpulan yang berbalik
+hanya karena periodenya berbeda.
+
+**Pemilihan model**: untuk tiap horizon, ramalan memakai model dengan MASE rata-rata 12
+jendela terkecil, dan `naive` ikut menjadi kandidat. Pada harga komoditas pertanian, harga
+terakhir sering tidak terkalahkan oleh model ML yang hanya memakai riwayat harga (Mahajan dkk.
+2026; Orozco Cirilo dkk. 2026). `kombinasi` diuji karena di M4 kombinasi sederhana termasuk
+metode paling akurat, terutama karena menghindari ramalan yang buruk (Makridakis dkk. 2020).
+Bobotnya sengaja sama, tidak diestimasi.
+
+**Metrik**: MAE, MAPE, bias, dan MASE (Hyndman & Koehler 2006): MAE dibagi rata-rata
+|harga_t - harga_t-1| tiap deret di periode latih. Skalanya sama untuk semua horizon, jadi
+MASE wajar naik seiring horizon; bandingkan antar model di horizon yang sama. Signifikansi:
+Diebold-Mariano dengan koreksi Harvey-Leybourne-Newbold (1997) pada galat harian gabungan 12
+jendela (notebook bagian 5).
+
+Tabel hasil: `analytics.evaluasi_model` (agregat per jendela), `analytics.evaluasi_komoditas`
+(per komoditas), `analytics.galat_harian` (bahan uji DM).
 
 ## Indikator anomali harga (IPA)
 
@@ -123,32 +150,94 @@ Kolom `status` mencatat mana yang lolos (`llm`) dan mana yang jatuh ke `template
 - Data mentah mencakup 2023-10-28 s.d. 2026-12-10 (setelah backfill 39 hari selesai tanpa hari
   bolong). Pembaruan harian tetap bergantung pada DAG ingest sumber sebelum DAG analitik di
   `dags/` dijalankan.
-- Fitur hari besar (Ramadhan, Lebaran, Nataru) belum dibuat eksplisit; model hanya melihat
-  bulan dan hari dalam minggu.
 - Forecast bersifat direct per horizon, bukan rekursif, sehingga lintasan antar horizon bisa
-  tidak mulus secara monoton. Horizon 1 hari praktis meniru naive.
+  tidak mulus secara monoton.
+- Model hanya memakai riwayat harga. Variabel luar (cuaca, panen, pasokan, kebijakan) belum
+  masuk; literatur menunjukkan tanpa itu ML jarang mengalahkan harga terakhir.
+- Hyperparameter LightGBM tetap, tidak di-tuning.
 - Interval kepercayaan belum dibuat.
 
 ## Hasil terakhir
 
-Diukur ulang 11 Desember 2026 setelah perbaikan baseline dan MASE, origin 10 Desember 2026.
-Angka ini dari `forecast_from_frame` di memori; `analytics.*` perlu ditulis ulang dengan
-`python -m pipeline.run all` supaya dashboard dan notebook memakai angka yang sama.
+Dijalankan 11 Desember 2026, data s.d. 10 Desember 2026. Evaluasi rolling-origin: 12 jendela
+uji 30 hari (cutoff 14 Januari s.d. 10 Desember 2026), 5.700 baris uji per model per horizon
+per jendela.
 
-MAE (rupiah), 5.700 baris uji per horizon:
+MASE rata-rata 12 jendela (kecil = lebih baik):
 
-| Horizon | lightgbm | lightgbm_delta | naive | seasonal_naive | ma7 |
-|---|---|---|---|---|---|
-| 1 hari | 394 | 360 | **305** | 1.403 | 858 |
-| 7 hari | 1.465 | 1.581 | **1.403** | 1.403 | 1.581 |
-| 14 hari | 2.214 | 2.374 | 1.759 | 1.759 | **1.627** |
-| 30 hari | 2.600 | 2.483 | **1.817** | 2.205 | 1.971 |
+| Horizon | naive | kombinasi | lightgbm_delta | lightgbm | ma7 | seasonal_naive |
+|---|---|---|---|---|---|---|
+| 1 hari | **0,901** | 1,096 | 1,308 | 2,083 | 2,772 | 4,629 |
+| 7 hari | **4,629** | 5,429 | 6,503 | 8,732 | 5,845 | 4,629 |
+| 14 hari | **7,674** | 8,489 | 9,880 | 13,129 | 8,615 | 7,674 |
+| 30 hari | **12,838** | 13,300 | 14,910 | 17,664 | 13,481 | 14,099 |
 
-Kesimpulan apa adanya: **`naive` (harga terakhir) belum terkalahkan oleh LightGBM di horizon
-mana pun pada jendela uji ini.** Versi sebelumnya melaporkan `lightgbm_delta` unggul di h=1-6;
-itu artefak, karena baseline `naive` waktu itu memakai harga sehari sebelum origin. Satu
-jendela uji 30 hari juga terlalu pendek untuk kesimpulan kuat, jadi langkah berikutnya adalah
-evaluasi rolling-origin di banyak titik uji.
+MAE rata-rata (rupiah), h = 1 / 7 / 14 / 30: naive 442 / 1.863 / 2.896 / 4.621; kombinasi
+479 / 1.864 / 2.970 / 3.815.
 
-Pipeline masih memilih ramalan dari keluarga LightGBM (`lightgbm_delta`), bukan dari `naive`.
-Itu keputusan desain yang harus disebut di laporan.
+Uji Diebold-Mariano HLN pada galat harian gabungan (360 hari):
+
+- `lightgbm_delta` signifikan lebih buruk dari `naive` di h = 1, 7, 14 (MAE p < 0,01).
+- `kombinasi` setara dengan `naive` di h = 7 dan 14 (p > 0,6), dan **signifikan lebih baik di
+  h = 30** (MAE p = 0,034; MSE p = 0,031). Keunggulan ini datang dari komoditas yang mahal dan
+  bergejolak; dalam MASE yang menimbang tiap deret sama, `naive` tetap sedikit lebih kecil.
+
+Model terpilih per komoditas (jumlah horizon dari 30):
+
+| Komoditas | naive | kombinasi |
+|---|---|---|
+| Beras Premium | 30 | 0 |
+| Minyak Goreng Kemasan Premium | 30 | 0 |
+| Bawang Merah | 15 | 15 |
+| Cabe Rawit Merah | 12 | 18 |
+| Telur Ayam Ras | 7 | 23 |
+
+Bacaan: untuk ramalan sampai sekitar dua minggu, harga terakhir adalah tebakan terbaik untuk
+semua komoditas. Pada komoditas yang harganya dibentuk pasar dan bermusim (cabe, bawang,
+telur), menggabungkan harga terakhir dengan LightGBM membantu di horizon panjang; pada
+komoditas yang harganya relatif diatur (beras, minyak goreng), tidak. Pemilihan dan
+pelaporan akurasi memakai jendela yang sama, jadi akurasi model terpilih sedikit optimistis.
+
+### Efek fitur kalender hari besar
+
+Dibandingkan dengan evaluasi yang sama tanpa fitur kalender (12 jendela, baris uji identik):
+
+| | Efek |
+|---|---|
+| MAE rupiah h = 7 dan 14 | turun 2-4%; untuk `kombinasi` h = 7 signifikan (DM p = 0,006) |
+| MASE agregat | naik 0,1-3,8% di sebagian besar horizon |
+| MASE `kombinasi` per komoditas | cabe -3,0%, telur -2,0%; bawang +2,8%, beras +1,6%, minyak +1,4% |
+| h = 1 | sedikit memburuk (+12 rupiah, `lightgbm_delta` p = 0,002) |
+
+Fitur dipertahankan karena perbaikannya muncul tepat pada komoditas yang bermusim, signifikan
+pada h = 7 dalam rupiah, dan komoditas yang tidak terbantu tetap jatuh ke `naive` lewat
+pemilihan per komoditas. Efeknya kecil: dengan hanya tiga kali Lebaran di data latih, model
+belum punya banyak contoh lonjakan hari besar.
+
+## Rujukan
+
+- Cerqueira, V., Torgo, L., & Mozetič, I. (2020). Evaluating time series forecasting models: an
+  empirical study on performance estimation methods. *Machine Learning*, 109, 1997-2028.
+  https://doi.org/10.1007/s10994-020-05910-7
+- Diebold, F. X., & Mariano, R. S. (1995). Comparing predictive accuracy. *Journal of Business &
+  Economic Statistics*, 13(3), 253-263. https://doi.org/10.1080/07350015.1995.10524599
+- Harvey, D., Leybourne, S., & Newbold, P. (1997). Testing the equality of prediction mean
+  squared errors. *International Journal of Forecasting*, 13(2), 281-291.
+  https://doi.org/10.1016/S0169-2070(96)00719-4
+- Hewamalage, H., Ackermann, K., & Bergmeir, C. (2023). Forecast evaluation for data
+  scientists: common pitfalls and best practices. *Data Mining and Knowledge Discovery*, 37,
+  788-832. https://doi.org/10.1007/s10618-022-00894-5
+- Hyndman, R. J., & Koehler, A. B. (2006). Another look at measures of forecast accuracy.
+  *International Journal of Forecasting*, 22(4), 679-688.
+  https://doi.org/10.1016/j.ijforecast.2006.03.001
+- Mahajan, P., dkk. (2026). Forecasting agricultural commodity prices using machine learning
+  models. *Discover Informatics*, 1, 15. https://doi.org/10.1007/s44564-026-00015-0
+- Makridakis, S., Spiliotis, E., & Assimakopoulos, V. (2020). The M4 Competition: 100,000 time
+  series and 61 forecasting methods. *International Journal of Forecasting*, 36(1), 54-74.
+  https://doi.org/10.1016/j.ijforecast.2019.04.014
+- Orozco Cirilo, S., dkk. (2026). Do complex forecasting models beat simple benchmarks? A
+  small-sample case study of wheat, corn, and soybean prices. *Forecasting*, 8(5), 92.
+  https://doi.org/10.3390/forecast8050092
+- Tashman, L. J. (2000). Out-of-sample tests of forecasting accuracy: an analysis and review.
+  *International Journal of Forecasting*, 16(4), 437-450.
+  https://doi.org/10.1016/S0169-2070(00)00065-0

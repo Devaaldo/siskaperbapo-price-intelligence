@@ -148,22 +148,34 @@ group by kabkota
 having count(harga) > 0;
 
 -- @kurva_mase
--- MASE per horizon 1-30 untuk tiap model (garis acuan 1 = setara seasonal naive).
-select horizon, model, round(mase::numeric, 3) as mase
+-- MASE rata-rata semua jendela uji rolling-origin, per horizon 1-30 dan model.
+select horizon, model, round(avg(mase)::numeric, 3) as mase
 from analytics.evaluasi_model
-where cutoff = (select max(cutoff) from analytics.evaluasi_model)
+group by horizon, model
 order by horizon, model;
 
 -- @akurasi_model
--- Akurasi model pada jendela uji 30 hari terakhir.
-select horizon, model, n_obs,
-       round(mae::numeric)       as mae,
-       round(mape::numeric, 2)   as mape_persen,
-       round(mase::numeric, 3)   as mase,
-       round(bias::numeric)      as bias
-from analytics.evaluasi_model
-where horizon in (7, 14, 30)
-  and cutoff = (select max(cutoff) from analytics.evaluasi_model)
+-- Rata-rata semua jendela uji pada horizon 7, 14, 30; kolom dipakai = model ramalan saat ini.
+select e.horizon, e.model,
+       count(*)                          as jendela_uji,
+       round(avg(e.mae)::numeric)        as mae,
+       round(avg(e.mape)::numeric, 2)    as mape_persen,
+       round(avg(e.mase)::numeric, 3)    as mase,
+       round(avg(e.bias)::numeric)       as bias,
+       bool_or(f.model is not null)      as dipakai
+from analytics.evaluasi_model e
+left join (select distinct horizon, model from analytics.hasil_forecast) f
+       on f.horizon = e.horizon and f.model = e.model
+where e.horizon in (7, 14, 30)
+group by e.horizon, e.model
+order by e.horizon, mase;
+
+-- @akurasi_komoditas
+-- Rata-rata meleset (rupiah) per horizon untuk komoditas terpilih, rata-rata semua jendela uji.
+select horizon, model, round(avg(mae)::numeric) as mae_rupiah
+from analytics.evaluasi_komoditas
+where komoditas = {{komoditas}}
+group by horizon, model
 order by horizon, model;
 
 -- @ringkasan_ai
