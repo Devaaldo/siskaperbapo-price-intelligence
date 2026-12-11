@@ -104,7 +104,37 @@ create table if not exists analytics.hasil_forecast (
     model            text    not null,
     primary key (tanggal_prediksi, komoditas, kabkota_id)
 );
+-- interval prediksi 80% (tabel lama dibuat sebelum kolom ini ada)
+alter table analytics.hasil_forecast add column if not exists yhat_bawah double precision;
+alter table analytics.hasil_forecast add column if not exists yhat_atas  double precision;
+
+-- kuantil galat relatif (aktual / ramalan - 1) model terpilih, semua jendela uji
+create table if not exists analytics.interval_galat (
+    komoditas text    not null,
+    horizon   integer not null,
+    model     text    not null,
+    n_obs     integer,
+    q025      double precision,
+    q10       double precision,
+    q90       double precision,
+    q975      double precision,
+    primary key (komoditas, horizon)
+);
+
+-- cakupan empiris: kuantil dari 6 jendela lama, diuji di 6 jendela baru
+create table if not exists analytics.cakupan_interval (
+    komoditas       text             not null,
+    nominal         integer          not null,
+    cakupan         double precision,
+    lebar_rata_pers double precision,
+    n_obs           integer,
+    primary key (komoditas, nominal)
+);
 """
+
+# (nominal %, kuantil bawah, kuantil atas)
+INTERVAL = ((80, "q10", "q90"), (95, "q025", "q975"))
+KUANTIL = {"q025": 0.025, "q10": 0.10, "q90": 0.90, "q975": 0.975}
 
 
 def load_clean(conn) -> pd.DataFrame:
@@ -349,6 +379,42 @@ def ringkas_uji(uji: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
     return per_komoditas, harian
 
 
+def _kuantil_galat(galat: pd.DataFrame) -> pd.DataFrame:
+    return (galat.groupby(["komoditas", "horizon", "model"])["rel"]
+            .agg(n_obs="size", **{k: (lambda s, q=q: s.quantile(q)) for k, q in KUANTIL.items()})
+            .reset_index())
+
+
+def interval_galat(uji: pd.DataFrame, pilihan: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """
+    Interval prediksi empiris dari galat relatif model terpilih di jendela uji.
+
+    Galat relatif (aktual / ramalan - 1) dipakai supaya satu kuantil berlaku untuk kab/kota
+    dengan tingkat harga berbeda. Cakupan diuji jujur: kuantil dihitung dari separuh jendela
+    yang lebih lama, lalu diukur di separuh yang lebih baru yang tidak ikut kalibrasi. Kuantil
+    yang disimpan untuk ramalan memakai semua jendela.
+
+    Kembalikan (kuantil, cakupan).
+    """
+    g = uji.merge(pilihan, on=["komoditas", "horizon", "model"])
+    g = g[g["yhat"] > 0].assign(rel=lambda d: d["y"] / d["yhat"] - 1)
+
+    cutoff = np.sort(g["cutoff"].unique())
+    batas = cutoff[len(cutoff) // 2]
+    q_lama = _kuantil_galat(g[g["cutoff"] < batas])
+    baru = g[g["cutoff"] >= batas].merge(q_lama.drop(columns="n_obs"), on=["komoditas", "horizon", "model"])
+    cakupan = []
+    for nominal, bawah, atas in INTERVAL:
+        lo, hi = baru["yhat"] * (1 + baru[bawah]), baru["yhat"] * (1 + baru[atas])
+        masuk = (baru["y"] >= lo) & (baru["y"] <= hi)
+        lebar = (hi - lo) / baru["yhat"] * 100
+        for komoditas, idx in baru.groupby("komoditas").groups.items():
+            cakupan.append({"komoditas": komoditas, "nominal": nominal,
+                            "cakupan": float(masuk[idx].mean() * 100),
+                            "lebar_rata_pers": float(lebar[idx].mean()), "n_obs": int(len(idx))})
+    return _kuantil_galat(g), pd.DataFrame(cakupan)
+
+
 def _tulis(cur, tabel: str, df: pd.DataFrame) -> None:
     kolom = list(df.columns)
     cur.execute(f"truncate analytics.{tabel}")
@@ -361,12 +427,17 @@ def _tulis(cur, tabel: str, df: pd.DataFrame) -> None:
 def run_evaluasi(conn) -> pd.DataFrame:
     evaluasi, uji = evaluasi_rolling(load_clean(conn))
     per_komoditas, harian = ringkas_uji(uji)
+    kuantil, cakupan = interval_galat(uji, pilih_model(per_komoditas))
     with conn.cursor() as cur:
         cur.execute(DDL)
         _tulis(cur, "evaluasi_model", evaluasi[["cutoff", "model", "horizon", "n_obs", "mae", "mape", "mase", "bias"]])
         _tulis(cur, "evaluasi_komoditas", per_komoditas)
         _tulis(cur, "galat_harian", harian)
+        _tulis(cur, "interval_galat", kuantil[["komoditas", "horizon", "model", "n_obs", *KUANTIL]])
+        _tulis(cur, "cakupan_interval", cakupan)
     conn.commit()
+    log.info("cakupan interval di jendela baru: %s",
+             cakupan.groupby("nominal")["cakupan"].mean().round(1).to_dict())
     log.info("evaluasi tersimpan: %s baris model, %s baris komoditas, %s baris harian",
              len(evaluasi), len(per_komoditas), len(harian))
     return evaluasi
@@ -380,12 +451,19 @@ def run(conn) -> pd.DataFrame:
     pilihan = pilih_model(evaluasi)
     _, ramalan, _ = forecast_from_frame(load_clean(conn))
     prediksi = ramalan.merge(pilihan, on=["komoditas", "horizon", "model"])
+    kuantil = query_df(conn, "select komoditas, horizon, model, q10, q90 from analytics.interval_galat")
+    prediksi = prediksi.merge(kuantil, on=["komoditas", "horizon", "model"], how="left")
+    if prediksi["q10"].isna().any():
+        log.warning("interval belum ada untuk %s baris; jalankan step evaluate", int(prediksi["q10"].isna().sum()))
+    prediksi["yhat_bawah"] = prediksi["yhat"] * (1 + prediksi["q10"])
+    prediksi["yhat_atas"] = prediksi["yhat"] * (1 + prediksi["q90"])
     if prediksi["yhat"].isna().any():
         log.warning("%s baris prediksi bernilai kosong", int(prediksi["yhat"].isna().sum()))
     with conn.cursor() as cur:
         cur.execute(DDL)
         _tulis(cur, "hasil_forecast", prediksi[["origin", "tanggal_prediksi", "horizon", "komoditas",
-                                                "kabkota_id", "kabkota", "yhat", "model"]])
+                                                "kabkota_id", "kabkota", "yhat", "model",
+                                                "yhat_bawah", "yhat_atas"]])
     conn.commit()
     log.info("pemakaian model (komoditas x horizon): %s", pilihan["model"].value_counts().to_dict())
     return prediksi

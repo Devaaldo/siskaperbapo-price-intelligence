@@ -121,8 +121,14 @@ MASE wajar naik seiring horizon; bandingkan antar model di horizon yang sama. Si
 Diebold-Mariano dengan koreksi Harvey-Leybourne-Newbold (1997) pada galat harian gabungan 12
 jendela (notebook bagian 5).
 
+**Interval prediksi 80%**: kuantil 10% dan 90% galat relatif (aktual / ramalan - 1) model
+terpilih di 12 jendela uji, per komoditas x horizon; batasnya `yhat * (1 + kuantil)`. Galat
+relatif membuat satu kuantil berlaku untuk kab/kota dengan tingkat harga berbeda. Cakupan diuji
+tanpa melihat data uji saat kalibrasi: kuantil dari 6 jendela lama, diukur di 6 jendela baru.
+
 Tabel hasil: `analytics.evaluasi_model` (agregat per jendela), `analytics.evaluasi_komoditas`
-(per komoditas), `analytics.galat_harian` (bahan uji DM).
+(per komoditas), `analytics.galat_harian` (bahan uji DM), `analytics.interval_galat` (kuantil),
+`analytics.cakupan_interval` (cakupan empiris).
 
 ## Indikator anomali harga (IPA)
 
@@ -213,6 +219,25 @@ Fitur dipertahankan karena perbaikannya muncul tepat pada komoditas yang bermusi
 pada h = 7 dalam rupiah, dan komoditas yang tidak terbantu tetap jatuh ke `naive` lewat
 pemilihan per komoditas. Efeknya kecil: dengan hanya tiga kali Lebaran di data latih, model
 belum punya banyak contoh lonjakan hari besar.
+
+### Interval prediksi
+
+Cakupan empiris di 6 jendela uji yang tidak ikut kalibrasi (target 80% dan 95%):
+
+| Komoditas | Cakupan 80% | Lebar 80% | Cakupan 95% | Lebar 95% |
+|---|---|---|---|---|
+| Bawang Merah | 85,0% | 27,0% harga | 97,4% | 44,4% |
+| Beras Premium | 82,4% | 0,6% | 94,8% | 3,4% |
+| Cabe Rawit Merah | 94,7% | 74,5% | 99,1% | 109,4% |
+| Minyak Goreng Kemasan Premium | 93,5% | 2,4% | 98,3% | 8,0% |
+| Telur Ayam Ras | **72,4%** | 9,1% | **90,0%** | 15,1% |
+| Rata-rata | 85,6% | | 95,9% | |
+
+Secara rata-rata interval tepat sasaran. Per komoditas: interval telur terlalu sempit (paruh
+uji lebih bergejolak daripada paruh kalibrasi), interval cabe terlalu lebar (kebalikannya).
+Interval cabe juga miring ke atas (h = 30: -25% sampai +59%), sesuai lonjakan harga cabe yang
+lebih sering naik tajam daripada turun tajam. Pada beras dan minyak goreng, harga tidak
+berubah di sebagian besar hari, sehingga interval horizon pendek nyaris nol lebarnya.
 
 ## Rujukan
 

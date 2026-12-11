@@ -166,3 +166,46 @@ def test_fitur_kalender_hari_besar():
     assert k["hari_ke_natal"].tolist() == [30, 30, 30, 30, 30]
     assert k["hari_sejak_natal"].tolist() == [14, 14, 14, 1, 14]
     assert k.loc[4, "hari_ke_iduladha"] == 30 and kalender(pd.Series(pd.to_datetime(["2026-05-20"])))["hari_ke_iduladha"][0] == 7
+
+
+def test_interval_galat_kuantil_urut_dan_cakupan_di_jendela_baru():
+    from pipeline.forecast import interval_galat
+
+    rng = np.random.default_rng(0)
+    baris = []
+    for c in pd.date_range("2026-01-31", periods=4, freq="30D"):
+        for h in (1, 7):
+            for i in range(400):
+                yhat = 10000.0
+                baris.append({"cutoff": c, "komoditas": "kom0", "horizon": h, "model": "naive",
+                              "yhat": yhat, "y": yhat * (1 + rng.normal(0, 0.01 * h))})
+    uji = pd.DataFrame(baris)
+    pilihan = pd.DataFrame({"komoditas": ["kom0", "kom0"], "horizon": [1, 7], "model": ["naive", "naive"]})
+    kuantil, cakupan = interval_galat(uji, pilihan)
+    assert (kuantil["q025"] < kuantil["q10"]).all() and (kuantil["q10"] < kuantil["q90"]).all()
+    assert (kuantil["q90"] < kuantil["q975"]).all()
+    # galat menyebar lebih lebar di h=7, interval juga harus lebih lebar
+    lebar = kuantil.set_index("horizon").eval("q90 - q10")
+    assert lebar[7] > lebar[1]
+    # dua jendela kalibrasi, dua jendela uji: n_obs cakupan = separuh baris
+    assert cakupan["n_obs"].eq(len(uji) // 2).all()
+    c = cakupan.set_index("nominal")["cakupan"]
+    assert 70 < c[80] < 90 and 90 < c[95] <= 100
+
+
+def test_template_menyebut_kisaran_80_persen():
+    payload = {
+        "komoditas": "Telur Ayam Ras / kg", "satuan": "kg", "tanggal_data": "2026-12-10",
+        "harga_rata_provinsi": 25658, "perubahan_7_hari_persen": 2.8, "perubahan_30_hari_persen": 9.6,
+        "kabkota_termahal": {"nama": "Kota Kediri", "harga": 27000},
+        "kabkota_termurah": {"nama": "Kabupaten Ponorogo", "harga": 23500},
+        "jumlah_kabkota_disurvei": 38,
+        "perkiraan_harga": [{"horizon_hari": 7, "harga": 25700}, {"horizon_hari": 30, "harga": 26100}],
+        "kisaran_80_persen": [{"horizon_hari": 30, "bawah": 24800, "atas": 27400}],
+        "tingkat_keyakinan_kisaran_persen": 80,
+        "akurasi_uji": {"model": "kombinasi", "horizon_uji_hari": 7, "rata_rata_meleset_rupiah": 551,
+                        "jumlah_periode_uji": 12},
+    }
+    teks = narrate.template(payload)
+    assert "kisaran 80 persen 24.800 sampai 27.400 rupiah" in teks
+    assert narrate.check_numbers(teks, narrate.flatten_numbers(payload)) == []

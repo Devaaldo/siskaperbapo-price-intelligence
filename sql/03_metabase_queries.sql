@@ -74,16 +74,18 @@ from snapshot
 order by komoditas;
 
 -- @tren_forecast
--- 180 hari aktual + 30 hari prediksi, rata-rata provinsi per tanggal.
+-- 180 hari aktual + 30 hari prediksi dengan interval 80%, rata-rata provinsi per tanggal.
 -- hasil_forecast hanya berisi prediksi; harga aktual selalu dari tabel bersih.
-select tanggal, round(avg(harga)::numeric) as harga_aktual, null::numeric as harga_prediksi
+select tanggal, round(avg(harga)::numeric) as harga_aktual, null::numeric as harga_prediksi,
+       null::numeric as batas_bawah_80, null::numeric as batas_atas_80
 from analytics.harga_clean_harian
 where komoditas = {{komoditas}}
   and harga is not null
   and tanggal > (select max(tanggal) - interval '180 days' from analytics.harga_clean_harian)
 group by tanggal
 union all
-select tanggal_prediksi, null, round(avg(yhat)::numeric)
+select tanggal_prediksi, null, round(avg(yhat)::numeric),
+       round(avg(yhat_bawah)::numeric), round(avg(yhat_atas)::numeric)
 from analytics.hasil_forecast
 where komoditas = {{komoditas}}
 group by tanggal_prediksi
@@ -184,3 +186,12 @@ select komoditas, tanggal, narasi, status, percobaan, model
 from analytics.ai_ringkasan
 where tanggal = (select max(tanggal) from analytics.ai_ringkasan)
 order by komoditas;
+
+-- @cakupan_interval
+-- Cakupan empiris interval prediksi: kuantil dari 6 jendela lama, diuji di 6 jendela baru.
+select komoditas, nominal as nominal_persen,
+       round(cakupan::numeric, 1) as cakupan_persen,
+       round(lebar_rata_pers::numeric, 1) as lebar_rata_persen,
+       n_obs
+from analytics.cakupan_interval
+order by nominal, komoditas;

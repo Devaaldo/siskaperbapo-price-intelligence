@@ -85,12 +85,18 @@ KARTU = {
         TAB_RINGKASAN, (18, 10, 14, 8)),
     "tren_forecast": (
         "Harga aktual 180 hari dan prediksi 30 hari ke depan", "Rata-rata provinsi. Prediksi dari model terpilih "
-        "(MASE terendah pada jendela uji), dihitung langsung per horizon.", "line",
-        {"graph.dimensions": ["tanggal"], "graph.metrics": ["harga_aktual", "harga_prediksi"],
+        "per komoditas x horizon (MASE terendah di 12 jendela uji). Batas 80%: rata-rata batas interval "
+        "kab/kota, dari sebaran galat relatif di jendela uji; cakupannya diuji di tab Akurasi model.", "line",
+        {"graph.dimensions": ["tanggal"],
+         "graph.metrics": ["harga_aktual", "harga_prediksi", "batas_bawah_80", "batas_atas_80"],
          "graph.x_axis.title_text": "Tanggal", "graph.y_axis.title_text": "Rp per satuan",
          "series_settings": {"harga_aktual": {"color": BIRU, "title": "Aktual", "line.marker_enabled": False},
                              "harga_prediksi": {"color": ORANYE, "title": "Prediksi", "line.style": "dashed",
-                                                "line.marker_enabled": False}}},
+                                                "line.marker_enabled": False},
+                             "batas_bawah_80": {"color": ORANYE, "title": "Batas bawah 80%", "line.style": "dotted",
+                                                "line.size": "S", "line.marker_enabled": False},
+                             "batas_atas_80": {"color": ORANYE, "title": "Batas atas 80%", "line.style": "dotted",
+                                               "line.size": "S", "line.marker_enabled": False}}},
         TAB_TREN, (0, 0, 24, 9)),
     "pola_musiman": (
         "Pola musiman: harga per minggu, satu garis per tahun", "Rata-rata provinsi per minggu ISO. Puncak yang "
@@ -152,9 +158,20 @@ KARTU = {
          "graph.x_axis.title_text": "Horizon (hari)", "graph.y_axis.title_text": "Rp",
          "series_settings": WARNA_MODEL},
         TAB_MODEL, (10, 0, 24, 9)),
+    "cakupan_interval": (
+        "Seberapa sering harga aktual jatuh di dalam interval prediksi",
+        "Kuantil galat dihitung dari 6 jendela uji lama, lalu diuji di 6 jendela baru yang tidak ikut "
+        "kalibrasi. Cakupan yang jauh di bawah nominal berarti interval terlalu sempit.", "table",
+        {"column_settings": {
+            '["name","komoditas"]': {"column_title": "Komoditas"},
+            '["name","nominal_persen"]': {"column_title": "Nominal (%)"},
+            '["name","cakupan_persen"]': {"column_title": "Cakupan aktual (%)"},
+            '["name","lebar_rata_persen"]': {"column_title": "Lebar rata-rata (% harga)"},
+            '["name","n_obs"]': {"column_title": "Jumlah observasi"}}},
+        TAB_MODEL, (19, 0, 24, 7)),
 }
 PAKAI_FILTER = {k for k in KARTU if k not in ("matriks_anomali", "kpi_fokus", "ringkasan_ai",
-                                              "kurva_mase", "akurasi_model")}
+                                              "kurva_mase", "akurasi_model", "cakupan_interval")}
 
 
 def baca_kueri() -> dict[str, str]:

@@ -61,7 +61,8 @@ def load_forecast(conn):
     return query_df(
         conn,
         """
-        select komoditas, horizon, avg(yhat) as yhat, min(tanggal_prediksi) as tanggal
+        select komoditas, horizon, avg(yhat) as yhat, avg(yhat_bawah) as bawah, avg(yhat_atas) as atas,
+               min(tanggal_prediksi) as tanggal
         from analytics.hasil_forecast
         group by komoditas, horizon
         """,
@@ -103,6 +104,10 @@ def build_payload(komoditas: str, g, fc, akurasi) -> dict:
         for h, v in zip(fc["horizon"], fc["yhat"])
     }
     akurasi_k = akurasi[akurasi["komoditas"] == komoditas]
+    # rata-rata batas interval 80% kab/kota, hanya horizon 7 dan 30 supaya narasi tidak penuh angka
+    kisaran = [{"horizon_hari": int(h), "bawah": int(round(float(b))), "atas": int(round(float(a)))}
+               for h, b, a in zip(fc["horizon"], fc["bawah"], fc["atas"])
+               if int(h) in (7, 30) and b == b and a == a]
 
     return {
         "komoditas": komoditas,
@@ -118,6 +123,8 @@ def build_payload(komoditas: str, g, fc, akurasi) -> dict:
         "perkiraan_harga": [
             {"horizon_hari": h, "harga": v} for h, v in sorted(ramalan.items())
         ],
+        "kisaran_80_persen": sorted(kisaran, key=lambda r: r["horizon_hari"]),
+        "tingkat_keyakinan_kisaran_persen": 80,
         # MAE dalam rupiah lebih mudah dibaca pembaca awam daripada MASE
         "akurasi_uji": {
             "model": str(akurasi_k["model"].iloc[0]) if len(akurasi_k) else None,
@@ -239,6 +246,7 @@ def template(payload: dict) -> str:
     p30 = payload.get("perubahan_30_hari_persen")
     ramalan = {r["horizon_hari"]: r["harga"] for r in payload.get("perkiraan_harga", [])}
     akurasi = payload.get("akurasi_uji", {})
+    kisaran = {r["horizon_hari"]: r for r in payload.get("kisaran_80_persen", [])}
 
     kalimat = [
         f"Per {payload['tanggal_data']}, harga {payload['komoditas']} rata-rata "
@@ -256,6 +264,8 @@ def template(payload: dict) -> str:
         kalimat.append(
             f"Perkiraan untuk 7 hari ke depan {_id(ramalan[7])} rupiah dan 30 hari ke depan "
             f"{_id(ramalan[30])} rupiah"
+            + (f" (kisaran 80 persen {_id(kisaran[30]['bawah'])} sampai {_id(kisaran[30]['atas'])} rupiah)"
+               if 30 in kisaran else "")
             + (f"; pada {akurasi['jumlah_periode_uji']} periode uji, ramalan 7 hari rata-rata meleset "
                f"{_id(akurasi['rata_rata_meleset_rupiah'])} rupiah."
                if akurasi.get("rata_rata_meleset_rupiah") is not None else ".")
