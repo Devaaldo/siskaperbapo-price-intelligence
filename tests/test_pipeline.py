@@ -7,7 +7,7 @@ import pandas as pd
 import pytest
 
 from pipeline import narrate
-from pipeline.forecast import forecast_from_frame, prepare, with_target
+from pipeline.forecast import MODELS, evaluasi_rolling, forecast_from_frame, pilih_model, prepare, ringkas_uji, with_target
 
 
 def panel_sintetis(hari: int = 150, n_komoditas: int = 2, n_kabkota: int = 3) -> pd.DataFrame:
@@ -51,14 +51,13 @@ def test_forecast_menghasilkan_30_horizon_tanpa_kebocoran():
 
     origin = pd.to_datetime(df["tanggal"]).max()
     assert set(prediksi["horizon"]) == set(range(1, 31))
-    assert len(prediksi) == 30 * df.groupby(["komoditas", "kabkota_id"]).ngroups
+    assert len(prediksi) == 30 * len(MODELS) * df.groupby(["komoditas", "kabkota_id"]).ngroups
     assert (pd.to_datetime(prediksi["origin"]) == origin).all()
     selisih = (pd.to_datetime(prediksi["tanggal_prediksi"]) - origin).dt.days
     assert (selisih == prediksi["horizon"]).all()
     assert np.isfinite(prediksi["yhat"]).all()
 
-    assert set(evaluasi["model"]) == {"lightgbm", "lightgbm_delta", "naive", "seasonal_naive", "ma7"}
-    assert set(prediksi["model"]).issubset({"lightgbm", "lightgbm_delta"})
+    assert set(evaluasi["model"]) == set(MODELS) == set(prediksi["model"])
     assert np.isfinite(evaluasi["mase"]).all()
     # Uji hanya memakai baris dengan target di 30 hari terakhir, jadi n_obs <= 30 x deret.
     assert evaluasi["n_obs"].max() <= 30 * df.groupby(["komoditas", "kabkota_id"]).ngroups
@@ -126,10 +125,44 @@ def test_template_deterministik_dan_memakai_angka_payload():
         "jumlah_kabkota_disurvei": 38,
         "horizon_hari": [7, 30],
         "perkiraan_harga": [{"horizon_hari": 7, "harga": 43100}, {"horizon_hari": 30, "harga": 44200}],
-        "akurasi_uji": {"model": "lightgbm", "horizon_uji_hari": 7, "mae": 812, "mase": 0.93},
+        "akurasi_uji": {"model": "naive", "horizon_uji_hari": 7, "rata_rata_meleset_rupiah": 1812,
+                        "jumlah_periode_uji": 12},
     }
     teks = narrate.template(payload)
     assert teks == narrate.template(payload)
-    for angka in ("42.500", "3,2", "43.100", "44.200", "0,93"):
+    for angka in ("42.500", "3,2", "43.100", "44.200", "1.812", "12 periode"):
         assert angka in teks
     assert narrate.check_numbers(teks, narrate.flatten_numbers(payload)) == []
+
+
+def test_rolling_origin_jendela_tidak_tumpang_tindih_dan_pilih_model():
+    df = panel_sintetis(hari=200, n_komoditas=1, n_kabkota=2)
+    evaluasi, uji = evaluasi_rolling(df, jendela=3, test_hari=30)
+    cutoff = sorted(pd.to_datetime(evaluasi["cutoff"].unique()))
+    assert [b - a for a, b in zip(cutoff, cutoff[1:])] == [pd.Timedelta(days=30)] * 2
+    # tiap jendela hanya menilai target di 30 hari terakhirnya sendiri
+    for c, g in uji.groupby("cutoff"):
+        assert g["target_tanggal"].min() > c - pd.Timedelta(days=30) and g["target_tanggal"].max() <= c
+
+    per_komoditas, harian = ringkas_uji(uji)
+    assert per_komoditas["n_obs"].sum() == len(uji)
+
+    pilihan = pilih_model(per_komoditas)
+    assert len(pilihan) == per_komoditas[["komoditas", "horizon"]].drop_duplicates().shape[0]
+    rata = per_komoditas.groupby(["komoditas", "horizon", "model"])["mase"].mean()
+    for k, h, m in pilihan.itertuples(index=False):
+        assert rata[(k, h, m)] <= rata[(k, h)].min() + 1e-9
+    # seri dengan naive -> naive; seasonal_naive identik dengan naive di h=7
+    assert (pilihan.loc[pilihan["horizon"] == 7, "model"] != "seasonal_naive").all()
+    assert harian.groupby(["cutoff", "model", "horizon"]).size().max() <= 30
+
+
+def test_fitur_kalender_hari_besar():
+    from pipeline.forecast import kalender
+
+    k = kalender(pd.Series(pd.to_datetime(["2026-03-11", "2026-03-21", "2026-04-05", "2026-12-26", "2026-07-01"])))
+    assert k["hari_ke_lebaran"].tolist() == [10, 0, 60, 60, 60]        # Idulfitri 2026-03-21, dipotong 60
+    assert k["hari_sejak_lebaran"].tolist() == [30, 0, 15, 30, 30]
+    assert k["hari_ke_natal"].tolist() == [30, 30, 30, 30, 30]
+    assert k["hari_sejak_natal"].tolist() == [14, 14, 14, 1, 14]
+    assert k.loc[4, "hari_ke_iduladha"] == 30 and kalender(pd.Series(pd.to_datetime(["2026-05-20"])))["hari_ke_iduladha"][0] == 7

@@ -69,9 +69,15 @@ def load_forecast(conn):
 
 
 def load_akurasi(conn):
-    # Akurasi diambil dari model yang benar-benar dipakai menghasilkan prediksi.
-    return query_df(conn, """select model, horizon, mae, mase from analytics.evaluasi_model
-                             where model = (select distinct model from analytics.hasil_forecast limit 1)""")
+    # MAE rupiah per komoditas untuk horizon 7 hari, rata-rata semua jendela uji, dari model
+    # yang benar-benar dipakai untuk ramalan 7 hari.
+    return query_df(conn, """
+        select e.komoditas, e.model, avg(e.mae) as mae, count(distinct e.cutoff) as jendela
+        from analytics.evaluasi_komoditas e
+        join (select distinct komoditas, model from analytics.hasil_forecast where horizon = 7) f
+          on f.komoditas = e.komoditas and f.model = e.model
+        where e.horizon = 7
+        group by e.komoditas, e.model""")
 
 
 # Perubahan rata-rata provinsi (%), hanya dari kab/kota yang tersurvei di kedua tanggal,
@@ -96,7 +102,7 @@ def build_payload(komoditas: str, g, fc, akurasi) -> dict:
         int(h): int(round(float(v)))
         for h, v in zip(fc["horizon"], fc["yhat"])
     }
-    akurasi_7 = akurasi[akurasi["horizon"] == 7]
+    akurasi_k = akurasi[akurasi["komoditas"] == komoditas]
 
     return {
         "komoditas": komoditas,
@@ -112,13 +118,12 @@ def build_payload(komoditas: str, g, fc, akurasi) -> dict:
         "perkiraan_harga": [
             {"horizon_hari": h, "harga": v} for h, v in sorted(ramalan.items())
         ],
-        # MASE agregat 190 deret, bukan per komoditas. Keterangan ini ikut dikirim supaya
-        # narasi tidak mengklaim akurasi per komoditas.
+        # MAE dalam rupiah lebih mudah dibaca pembaca awam daripada MASE
         "akurasi_uji": {
-            "model": str(akurasi_7["model"].iloc[0]) if len(akurasi_7) else "lightgbm",
+            "model": str(akurasi_k["model"].iloc[0]) if len(akurasi_k) else None,
             "horizon_uji_hari": 7,
-            "mase": round(float(akurasi_7["mase"].iloc[0]), 2) if len(akurasi_7) else None,
-            "keterangan": "MASE agregat 190 deret",
+            "rata_rata_meleset_rupiah": int(round(float(akurasi_k["mae"].iloc[0]))) if len(akurasi_k) else None,
+            "jumlah_periode_uji": int(akurasi_k["jendela"].iloc[0]) if len(akurasi_k) else None,
         },
     }
 
@@ -196,17 +201,30 @@ def call_llm(messages, timeout: int = 90):
         raise RuntimeError("LLM_BASE_URL belum diisi")
     model = os.environ.get("LLM_MODEL", "Elyhall-Lite")
     key = os.environ.get("LLM_API_KEY", "")
-    body = {"model": model, "messages": messages, "temperature": 0.2, "max_tokens": 1200}
+    body = {"model": model, "messages": messages, "temperature": 0.2, "max_tokens": 1200, "stream": False}
     headers = {"Content-Type": "application/json"}
     if key:
         headers["Authorization"] = f"Bearer {key}"
     req = urllib.request.Request(f"{base}/chat/completions", data=json.dumps(body).encode(), headers=headers)
     with urllib.request.urlopen(req, timeout=timeout) as resp:
-        data = json.load(resp)
-    pilihan = data["choices"][0]
-    return (pilihan["message"]["content"].strip(),
-            data.get("model", model),
-            pilihan.get("finish_reason", "stop"))
+        jenis = resp.headers.get("content-type", "")
+        raw = resp.read().decode("utf-8")
+    if "event-stream" not in jenis:
+        data = json.loads(raw)
+        pilihan = data["choices"][0]
+        return pilihan["message"]["content"].strip(), data.get("model", model), pilihan.get("finish_reason", "stop")
+
+    # sebagian router tetap mengirim SSE walau stream=false; gabungkan potongan delta
+    teks, model_jawab, selesai = [], model, None
+    for baris in raw.splitlines():
+        if not baris.startswith("data:") or baris.strip() == "data: [DONE]":
+            continue
+        potong = json.loads(baris[5:])
+        model_jawab = potong.get("model", model_jawab)
+        for c in potong.get("choices", []):
+            teks.append((c.get("delta") or {}).get("content") or "")
+            selesai = c.get("finish_reason") or selesai
+    return "".join(teks).strip(), model_jawab, selesai or "stop"
 
 
 # Format angka Indonesia: 42500 -> "42.500", 3.2 -> "3,2".
@@ -236,10 +254,11 @@ def template(payload: dict) -> str:
         )
     if 7 in ramalan and 30 in ramalan:
         kalimat.append(
-            f"Perkiraan model {akurasi.get('model', 'lightgbm')} untuk 7 hari ke depan "
-            f"{_id(ramalan[7])} rupiah dan 30 hari ke depan {_id(ramalan[30])} rupiah; MASE "
-            f"{_id(akurasi.get('mase', '-'))} dihitung agregat pada uji "
-            f"{akurasi.get('horizon_uji_hari', 7)} hari terakhir."
+            f"Perkiraan untuk 7 hari ke depan {_id(ramalan[7])} rupiah dan 30 hari ke depan "
+            f"{_id(ramalan[30])} rupiah"
+            + (f"; pada {akurasi['jumlah_periode_uji']} periode uji, ramalan 7 hari rata-rata meleset "
+               f"{_id(akurasi['rata_rata_meleset_rupiah'])} rupiah."
+               if akurasi.get("rata_rata_meleset_rupiah") is not None else ".")
         )
     return " ".join(kalimat)
 
