@@ -1,0 +1,59 @@
+"""CLI: python -m pipeline.run [clean|forecast|narrate|all]."""
+
+from __future__ import annotations
+
+import argparse
+import logging
+from pathlib import Path
+
+from . import db, forecast, narrate
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def step_clean(conn) -> None:
+    db.execute_script(conn, ROOT / "sql" / "02_build_clean.sql")
+    n = db.query_df(
+        conn,
+        "select count(*) as total, count(*) filter (where fokus) as fokus "
+        "from analytics.harga_clean_harian",
+    )
+    print(f"harga_clean_harian: {int(n['total'][0]):,} baris ({int(n['fokus'][0]):,} baris fokus)")
+
+
+def step_forecast(conn) -> None:
+    evaluasi, prediksi = forecast.run(conn)
+    ringkas = (
+        evaluasi[evaluasi["horizon"].isin([7, 14, 30])]
+        .pivot_table(index="horizon", columns="model", values="mase")
+    )
+    print("\nMASE per horizon (di atas 1 berarti kalah dari seasonal naive):")
+    print(ringkas.round(3).to_string())
+    print(f"\nprediksi tersimpan: {len(prediksi):,} baris, origin {prediksi['origin'].max():%Y-%m-%d}")
+
+
+def step_narrate(conn) -> None:
+    for baris in narrate.run(conn):
+        print(f"[{baris['status']}/{baris['percobaan']}] {baris['komoditas']}: {baris['narasi']}")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Pipeline analitik harga bahan pokok Jawa Timur")
+    parser.add_argument("step", nargs="?", default="all", choices=["clean", "forecast", "narrate", "all"])
+    args = parser.parse_args()
+
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    conn = db.connect()
+    try:
+        if args.step in ("clean", "all"):
+            step_clean(conn)
+        if args.step in ("forecast", "all"):
+            step_forecast(conn)
+        if args.step in ("narrate", "all"):
+            step_narrate(conn)
+    finally:
+        conn.close()
+
+
+if __name__ == "__main__":
+    main()

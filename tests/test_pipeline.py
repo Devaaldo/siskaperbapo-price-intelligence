@@ -1,0 +1,118 @@
+"""Uji unit tanpa database: forecast sintetis dan pemeriksa angka narasi."""
+
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from pipeline import narrate
+from pipeline.forecast import forecast_from_frame, prepare
+
+
+def panel_sintetis(hari: int = 150, n_komoditas: int = 2, n_kabkota: int = 3) -> pd.DataFrame:
+    tanggal = pd.date_range("2026-01-01", periods=hari, freq="D")
+    baris = []
+    for k in range(n_komoditas):
+        for kab in range(100, 100 + n_kabkota):
+            dasar = 10000 + 2000 * k + 130 * (kab - 100)
+            for i, t in enumerate(tanggal):
+                harga = dasar * (1 + 0.10 * np.sin(2 * np.pi * i / 30) + 0.02 * np.sin(2 * np.pi * i / 7))
+                baris.append((t.date(), f"kom{k}", kab, f"Kab {kab}", round(harga, 2)))
+
+    df = pd.DataFrame(baris, columns=["tanggal", "komoditas", "kabkota_id", "kabkota", "harga"])
+    df = df.sort_values(["komoditas", "kabkota_id", "tanggal"]).reset_index(drop=True)
+    df["harga_prov"] = df.groupby(["komoditas", "tanggal"], observed=True)["harga"].transform("mean")
+    df["selisih_prov"] = df["harga"] - df["harga_prov"]
+    grup = df.groupby(["komoditas", "kabkota_id"], observed=True)["harga"]
+    df["lag_1"] = grup.shift(1)
+    df["lag_7"] = grup.shift(7)
+    df["lag_30"] = grup.shift(30)
+    df["delta_1"] = df["harga"] - df["lag_1"]
+    df["delta_7"] = df["harga"] - df["lag_7"]
+    df["ma_7"] = grup.transform(lambda s: s.rolling(7, min_periods=1).mean())
+    df["ret"] = df["harga"] / df["lag_1"] - 1
+    df["std_ret_30"] = df.groupby(["komoditas", "kabkota_id"], observed=True)["ret"].transform(
+        lambda s: s.rolling(30, min_periods=5).std()
+    )
+    return df.drop(columns=["ret"])
+
+
+def test_prepare_menambah_kalender_dan_kategori():
+    df = prepare(panel_sintetis(hari=40))
+    assert df["dow"].between(0, 6).all()
+    assert df["month"].between(1, 12).all()
+    assert str(df["komoditas"].dtype) == "category"
+
+
+def test_forecast_menghasilkan_30_horizon_tanpa_kebocoran():
+    df = panel_sintetis()
+    evaluasi, prediksi = forecast_from_frame(df)
+
+    origin = pd.to_datetime(df["tanggal"]).max()
+    assert set(prediksi["horizon"]) == set(range(1, 31))
+    assert len(prediksi) == 30 * df.groupby(["komoditas", "kabkota_id"]).ngroups
+    assert (pd.to_datetime(prediksi["origin"]) == origin).all()
+    selisih = (pd.to_datetime(prediksi["tanggal_prediksi"]) - origin).dt.days
+    assert (selisih == prediksi["horizon"]).all()
+    assert np.isfinite(prediksi["yhat"]).all()
+
+    assert set(evaluasi["model"]) == {"lightgbm", "lightgbm_delta", "naive", "seasonal_naive", "ma7"}
+    assert set(prediksi["model"]).issubset({"lightgbm", "lightgbm_delta"})
+    assert np.isfinite(evaluasi["mase"]).all()
+    # Uji MASE hanya memakai baris dengan target di 30 hari terakhir, jadi n_obs <= 30 x deret.
+    assert evaluasi["n_obs"].max() <= 30 * df.groupby(["komoditas", "kabkota_id"]).ngroups
+
+
+def test_metric_mase_dan_bias():
+    from pipeline.forecast import metrics
+
+    hasil = metrics(
+        y=np.array([100.0, 200.0]),
+        yhat=np.array([110.0, 190.0]),
+        scale=np.array([10.0, 10.0]),
+    )
+    assert hasil["n_obs"] == 2
+    assert hasil["mae"] == pytest.approx(10.0)
+    assert hasil["mase"] == pytest.approx(1.0)
+    assert hasil["bias"] == pytest.approx(0.0)
+    # MAPE rata-rata: |10/100| dan |10/200| -> 7,5%
+    assert hasil["mape"] == pytest.approx(7.5)
+
+
+def test_parse_number_format_indonesia():
+    assert 42500.0 in narrate.parse_number("42.500")
+    assert 3.2 in narrate.parse_number("3,2")
+    assert narrate.parse_number("1.101") == {1101.0, 1.101}
+
+
+def test_check_numbers_menolak_angka_karangan():
+    allowed = narrate.flatten_numbers({"harga": 42500, "perubahan_7_hari_persen": 3.2, "horizon_hari": [7, 14, 30]})
+    assert narrate.check_numbers("Harga 42.500 rupiah, naik 3,2 persen dalam 7 hari.", allowed) == []
+    assert narrate.check_numbers("Harga 42.500 rupiah, naik 12 persen dalam 7 hari.", allowed) == ["12"]
+
+
+def test_strip_think():
+    assert narrate.strip_think("<think>draf</think>Hasil akhir.") == "Hasil akhir."
+
+
+def test_template_deterministik_dan_memakai_angka_payload():
+    payload = {
+        "komoditas": "Cabe Rawit Merah / kg",
+        "satuan": "kg",
+        "tanggal_data": "2026-11-01",
+        "harga_rata_provinsi": 42500,
+        "perubahan_7_hari_persen": 3.2,
+        "perubahan_30_hari_persen": -1.4,
+        "kabkota_termahal": {"nama": "Kota X", "harga": 51000},
+        "kabkota_termurah": {"nama": "Kab Y", "harga": 33000},
+        "jumlah_kabkota_disurvei": 38,
+        "horizon_hari": [7, 30],
+        "perkiraan_harga": [{"horizon_hari": 7, "harga": 43100}, {"horizon_hari": 30, "harga": 44200}],
+        "akurasi_uji": {"model": "lightgbm", "horizon_uji_hari": 7, "mae": 812, "mase": 0.93},
+    }
+    teks = narrate.template(payload)
+    assert teks == narrate.template(payload)
+    for angka in ("42500", "3.2", "43100", "44200", "0.93"):
+        assert angka in teks
+    assert narrate.check_numbers(teks, narrate.flatten_numbers(payload)) == []

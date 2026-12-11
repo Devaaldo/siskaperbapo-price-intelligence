@@ -1,0 +1,15 @@
+# Data dan kredensial
+.env
+*.env
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+
+# Metabase
+metabase-data/
+
+# Log lokal
+*.log

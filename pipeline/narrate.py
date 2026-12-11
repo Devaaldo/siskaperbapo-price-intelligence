@@ -1,0 +1,309 @@
+"""Ringkasan bahasa manusia per komoditas, dengan pemeriksa angka.
+
+Alur: payload angka -> LLM -> semua angka di narasi diekstrak dan dibandingkan dengan
+payload (toleransi 0,5% atau 0,5 satuan) -> kalau meleset, minta ulang sekali dengan
+daftar angka yang salah -> kalau masih meleset, pakai template deterministik.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+import urllib.request
+
+from .db import query_df
+
+log = logging.getLogger(__name__)
+
+SYSTEM_PROMPT = (
+    "Kamu analis harga pangan Pemerintah Provinsi Jawa Timur. Tulis satu paragraf Bahasa "
+    "Indonesia formal berisi 3 kalimat, tanpa markdown, tanpa bullet, tanpa judul. Gunakan "
+    "hanya angka yang ada pada data JSON yang diberikan. Jangan menambah angka lain dan "
+    "jangan memberi saran kebijakan."
+)
+
+NUMBER = re.compile(r"\d[\d.,]*")
+ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+THINK = re.compile(r"<think.*?</think\s*>", re.S | re.I)
+MIN_CHARS = 120  # narasi 3 kalimat; di bawah ini berarti jawaban kosong atau terpotong
+
+DDL = """
+create schema if not exists analytics;
+
+create table if not exists analytics.ai_ringkasan (
+    tanggal   date        not null,
+    komoditas text        not null,
+    model     text,
+    narasi    text        not null,
+    status    text        not null,   -- llm | template
+    percobaan integer     not null,
+    payload   jsonb       not null,
+    dibuat    timestamptz not null default now(),
+    primary key (tanggal, komoditas)
+);
+"""
+
+
+def load_snapshot(conn):
+    return query_df(
+        conn,
+        """
+        select tanggal, komoditas, kabkota, satuan, harga, lag_7, lag_30
+        from analytics.harga_clean_harian
+        where fokus and tanggal = (select max(tanggal) from analytics.harga_clean_harian)
+        """,
+    )
+
+
+def load_forecast(conn):
+    return query_df(
+        conn,
+        """
+        select komoditas, horizon, avg(yhat) as yhat, min(tanggal_prediksi) as tanggal
+        from analytics.hasil_forecast
+        group by komoditas, horizon
+        """,
+    )
+
+
+def load_akurasi(conn):
+    # Akurasi diambil dari model yang benar-benar dipakai menghasilkan prediksi.
+    return query_df(conn, """select model, horizon, mae, mase from analytics.evaluasi_model
+                             where model = (select distinct model from analytics.hasil_forecast limit 1)""")
+
+
+def _pct(rata: float, dasar) -> float | None:
+    nilai = [v for v in dasar if v is not None]
+    if not nilai:
+        return None
+    mean = sum(nilai) / len(nilai)
+    if mean == 0:
+        return None
+    return round((rata - mean) / mean * 100, 1)
+
+
+def build_payload(komoditas: str, g, fc, akurasi) -> dict:
+    harga = g["harga"].dropna()
+    if harga.empty:
+        raise ValueError(f"{komoditas}: tidak ada harga pada tanggal terakhir")
+
+    rata = float(harga.mean())
+    termahal = g.loc[harga.idxmax()]
+    termurah = g.loc[harga.idxmin()]
+    ramalan = {
+        int(h): int(round(float(v)))
+        for h, v in zip(fc["horizon"], fc["yhat"])
+    }
+    akurasi_7 = akurasi[akurasi["horizon"] == 7]
+
+    return {
+        "komoditas": komoditas,
+        "satuan": str(g["satuan"].iloc[0]),
+        "tanggal_data": str(g["tanggal"].iloc[0]),
+        "harga_rata_provinsi": int(round(rata)),
+        "perubahan_7_hari_persen": _pct(rata, g["lag_7"].tolist()),
+        "perubahan_30_hari_persen": _pct(rata, g["lag_30"].tolist()),
+        "kabkota_termahal": {"nama": str(termahal["kabkota"]), "harga": int(round(float(termahal["harga"])))},
+        "kabkota_termurah": {"nama": str(termurah["kabkota"]), "harga": int(round(float(termurah["harga"])))},
+        "jumlah_kabkota_disurvei": int(harga.size),
+        "horizon_hari": sorted(ramalan),
+        "perkiraan_harga": [
+            {"horizon_hari": h, "harga": v} for h, v in sorted(ramalan.items())
+        ],
+        # MASE agregat 190 deret, bukan per komoditas. Keterangan ini ikut dikirim supaya
+        # narasi tidak mengklaim akurasi per komoditas.
+        "akurasi_uji": {
+            "model": str(akurasi_7["model"].iloc[0]) if len(akurasi_7) else "lightgbm",
+            "horizon_uji_hari": 7,
+            "mase": round(float(akurasi_7["mase"].iloc[0]), 2) if len(akurasi_7) else None,
+            "keterangan": "MASE agregat 190 deret",
+        },
+    }
+
+
+def parse_number(token: str) -> set[float]:
+    """Semua tafsiran wajar satu token angka (pemisah ribuan vs desimal)."""
+    token = token.strip(".,")
+    if not token:
+        return set()
+    hasil: set[float] = set()
+    if "," in token and "." in token:
+        hasil.add(float(token.replace(".", "").replace(",", ".")))
+    elif "," in token:
+        hasil.add(float(token.replace(",", ".")))
+        if re.fullmatch(r"\d{1,3}(,\d{3})+", token):
+            hasil.add(float(token.replace(",", "")))
+    elif "." in token:
+        hasil.add(float(token))
+        if re.fullmatch(r"\d{1,3}(\.\d{3})+", token):
+            hasil.add(float(token.replace(".", "")))
+    else:
+        hasil.add(float(token))
+    return {h for h in hasil if h == h}
+
+
+def flatten_numbers(obj) -> list[float]:
+    """Angka yang boleh dipakai narasi: isi payload, nilai mutlaknya, dan bagian tanggal."""
+    angka: list[float] = []
+
+    def walk(o):
+        if isinstance(o, dict):
+            for v in o.values():
+                walk(v)
+        elif isinstance(o, (list, tuple)):
+            for v in o:
+                walk(v)
+        elif isinstance(o, bool):
+            return
+        elif isinstance(o, (int, float)):
+            if o == o and abs(o) not in (float("inf"),):
+                angka.append(float(o))
+        elif isinstance(o, str):
+            for iso in ISO_DATE.findall(o):
+                angka.extend(float(p) for p in iso.split("-"))
+            # Angka yang tertulis di dalam teks payload (mis. "MASE agregat 190 deret") juga sah.
+            for token in NUMBER.findall(o):
+                angka.extend(parse_number(token))
+
+    walk(obj)
+    return angka + [abs(a) for a in angka]
+
+
+def check_numbers(text: str, allowed, tol_abs: float = 0.5, tol_rel: float = 0.005) -> list[str]:
+    """Token angka di narasi yang tidak punya padanan di payload."""
+    salah = []
+    for token in NUMBER.findall(text):
+        kandidat = parse_number(token)
+        if not kandidat:
+            continue
+        cocok = any(
+            abs(c - a) <= max(tol_abs, tol_rel * abs(a)) for c in kandidat for a in allowed
+        )
+        if not cocok:
+            salah.append(token)
+    return salah
+
+
+def strip_think(text: str) -> str:
+    return THINK.sub("", text).strip()
+
+
+def call_llm(messages, timeout: int = 90):
+    base = os.environ.get("LLM_BASE_URL", "").rstrip("/")
+    if not base:
+        raise RuntimeError("LLM_BASE_URL belum diisi")
+    model = os.environ.get("LLM_MODEL", "Elyhall-Lite")
+    key = os.environ.get("LLM_API_KEY", "")
+    body = {"model": model, "messages": messages, "temperature": 0.2, "max_tokens": 1200}
+    headers = {"Content-Type": "application/json"}
+    if key:
+        headers["Authorization"] = f"Bearer {key}"
+    req = urllib.request.Request(f"{base}/chat/completions", data=json.dumps(body).encode(), headers=headers)
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        data = json.load(resp)
+    pilihan = data["choices"][0]
+    return (pilihan["message"]["content"].strip(),
+            data.get("model", model),
+            pilihan.get("finish_reason", "stop"))
+
+
+def template(payload: dict) -> str:
+    p7 = payload.get("perubahan_7_hari_persen")
+    p30 = payload.get("perubahan_30_hari_persen")
+    ramalan = {r["horizon_hari"]: r["harga"] for r in payload.get("perkiraan_harga", [])}
+    akurasi = payload.get("akurasi_uji", {})
+
+    kalimat = [
+        f"Per {payload['tanggal_data']}, harga {payload['komoditas']} rata-rata "
+        f"{payload['jumlah_kabkota_disurvei']} kabupaten/kota tercatat "
+        f"{payload['harga_rata_provinsi']} rupiah per {payload['satuan']}."
+    ]
+    if p7 is not None and p30 is not None:
+        kalimat.append(
+            f"Dibanding 7 hari sebelumnya berubah {p7} persen dan dibanding 30 hari sebelumnya "
+            f"{p30} persen, dengan harga tertinggi {payload['kabkota_termahal']['harga']} rupiah di "
+            f"{payload['kabkota_termahal']['nama']} serta terendah "
+            f"{payload['kabkota_termurah']['harga']} rupiah di {payload['kabkota_termurah']['nama']}."
+        )
+    if 7 in ramalan and 30 in ramalan:
+        kalimat.append(
+            f"Perkiraan model {akurasi.get('model', 'lightgbm')} untuk 7 hari ke depan "
+            f"{ramalan[7]} rupiah dan 30 hari ke depan {ramalan[30]} rupiah; MASE "
+            f"{akurasi.get('mase', '-')} dihitung agregat pada uji "
+            f"{akurasi.get('horizon_uji_hari', 7)} hari terakhir."
+        )
+    return " ".join(kalimat)
+
+
+def compose(payload: dict) -> tuple[str, str, int, str]:
+    """Kembalikan (narasi, status, percobaan, model)."""
+    allowed = flatten_numbers(payload)
+    messages = [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
+    ]
+    for percobaan in (1, 2):
+        try:
+            teks, model, selesai = call_llm(messages)
+        except Exception as exc:  # koneksi, timeout, atau respons tak terduga
+            log.warning("%s: LLM gagal (%s), pakai template", payload["komoditas"], exc)
+            return template(payload), "template", percobaan, "template"
+
+        teks = strip_think(teks)
+        masalah = []
+        if selesai != "stop":
+            masalah.append(f"jawaban terpotong (finish_reason={selesai})")
+        if len(teks) < MIN_CHARS:
+            masalah.append(f"jawaban terlalu pendek ({len(teks)} karakter)")
+        salah = check_numbers(teks, allowed)
+        if salah:
+            masalah.append("angka tidak ada di data: " + ", ".join(salah))
+        if not masalah:
+            return teks, "llm", percobaan, model
+
+        log.info("%s: %s", payload["komoditas"], "; ".join(masalah))
+        messages += [
+            {"role": "assistant", "content": teks or "(kosong)"},
+            {"role": "user", "content": "Jawaban sebelumnya bermasalah: " + "; ".join(masalah)
+                                        + ". Tulis ulang 3 kalimat ringkas, hanya angka dari data JSON."},
+        ]
+    return template(payload), "template", 2, "template"
+
+
+def run(conn, hanya: str | None = None) -> list[dict]:
+    snapshot = load_snapshot(conn)
+    ramalan = load_forecast(conn)
+    akurasi = load_akurasi(conn)
+    if snapshot.empty:
+        raise RuntimeError("analytics.harga_clean_harian kosong; jalankan step clean dulu")
+
+    hasil = []
+    with conn.cursor() as cur:
+        cur.execute(DDL)
+        for komoditas, g in snapshot.groupby("komoditas", observed=True):
+            if hanya and komoditas != hanya:
+                continue
+            payload = build_payload(
+                komoditas,
+                g,
+                ramalan[ramalan["komoditas"] == komoditas],
+                akurasi,
+            )
+            narasi, status, percobaan, model = compose(payload)
+            cur.execute(
+                """insert into analytics.ai_ringkasan
+                   (tanggal, komoditas, model, narasi, status, percobaan, payload)
+                   values (%s,%s,%s,%s,%s,%s,%s::jsonb)
+                   on conflict (tanggal, komoditas) do update set
+                     model = excluded.model, narasi = excluded.narasi, status = excluded.status,
+                     percobaan = excluded.percobaan, payload = excluded.payload, dibuat = now()""",
+                (payload["tanggal_data"], komoditas, model, narasi, status, percobaan,
+                 json.dumps(payload, ensure_ascii=False)),
+            )
+            hasil.append({"komoditas": komoditas, "status": status, "percobaan": percobaan,
+                          "model": model, "narasi": narasi})
+            log.info("%s: %s (%s percobaan)", komoditas, status, percobaan)
+    conn.commit()
+    return hasil

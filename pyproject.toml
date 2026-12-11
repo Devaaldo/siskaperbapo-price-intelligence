@@ -1,0 +1,16 @@
+[project]
+name = "siskaperbapo-price-intelligence"
+version = "0.1.0"
+description = "Analitik harga bahan pokok Jawa Timur: pembersihan data, forecast 30 hari, dan ringkasan berbantuan LLM."
+requires-python = ">=3.11"
+dependencies = [
+    "pandas>=2.1",
+    "lightgbm>=4.6,<4.7",
+    "psycopg2-binary>=2.9",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
