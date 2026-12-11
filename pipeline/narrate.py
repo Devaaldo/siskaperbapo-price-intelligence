@@ -1,14 +1,14 @@
-"""Ringkasan bahasa manusia per komoditas, dengan pemeriksa angka.
-
-Alur: payload angka -> LLM -> semua angka di narasi diekstrak dan dibandingkan dengan
-payload (toleransi 0,5% atau 0,5 satuan) -> kalau meleset, minta ulang sekali dengan
-daftar angka yang salah -> kalau masih meleset, pakai template deterministik.
-"""
+# Ringkasan bahasa manusia per komoditas, dengan pemeriksa angka.
+#
+# Alur: payload angka -> LLM -> semua angka di narasi diekstrak dan dibandingkan dengan
+# payload (toleransi 0,5% atau 0,5 satuan) -> kalau meleset, minta ulang sekali dengan
+# daftar angka yang salah -> kalau masih meleset, pakai template deterministik.
 
 from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import re
 import urllib.request
@@ -74,14 +74,14 @@ def load_akurasi(conn):
                              where model = (select distinct model from analytics.hasil_forecast limit 1)""")
 
 
-def _pct(rata: float, dasar) -> float | None:
-    nilai = [v for v in dasar if v is not None]
-    if not nilai:
+# Perubahan rata-rata provinsi (%), hanya dari kab/kota yang tersurvei di kedua tanggal,
+# supaya kab/kota yang absen di salah satu hari tidak menggeser angkanya.
+def _pct(g, kolom_dasar: str) -> float | None:
+    pasangan = g[["harga", kolom_dasar]].dropna()
+    dasar = pasangan[kolom_dasar].mean()
+    if pasangan.empty or dasar == 0:
         return None
-    mean = sum(nilai) / len(nilai)
-    if mean == 0:
-        return None
-    return round((rata - mean) / mean * 100, 1)
+    return round(float((pasangan["harga"].mean() - dasar) / dasar * 100), 1)
 
 
 def build_payload(komoditas: str, g, fc, akurasi) -> dict:
@@ -103,8 +103,8 @@ def build_payload(komoditas: str, g, fc, akurasi) -> dict:
         "satuan": str(g["satuan"].iloc[0]),
         "tanggal_data": str(g["tanggal"].iloc[0]),
         "harga_rata_provinsi": int(round(rata)),
-        "perubahan_7_hari_persen": _pct(rata, g["lag_7"].tolist()),
-        "perubahan_30_hari_persen": _pct(rata, g["lag_30"].tolist()),
+        "perubahan_7_hari_persen": _pct(g, "lag_7"),
+        "perubahan_30_hari_persen": _pct(g, "lag_30"),
         "kabkota_termahal": {"nama": str(termahal["kabkota"]), "harga": int(round(float(termahal["harga"])))},
         "kabkota_termurah": {"nama": str(termurah["kabkota"]), "harga": int(round(float(termurah["harga"])))},
         "jumlah_kabkota_disurvei": int(harga.size),
@@ -123,8 +123,8 @@ def build_payload(komoditas: str, g, fc, akurasi) -> dict:
     }
 
 
+# Semua tafsiran wajar satu token angka (pemisah ribuan vs desimal).
 def parse_number(token: str) -> set[float]:
-    """Semua tafsiran wajar satu token angka (pemisah ribuan vs desimal)."""
     token = token.strip(".,")
     if not token:
         return set()
@@ -144,8 +144,8 @@ def parse_number(token: str) -> set[float]:
     return {h for h in hasil if h == h}
 
 
+# Angka yang boleh dipakai narasi: isi payload, nilai mutlaknya, dan bagian tanggal.
 def flatten_numbers(obj) -> list[float]:
-    """Angka yang boleh dipakai narasi: isi payload, nilai mutlaknya, dan bagian tanggal."""
     angka: list[float] = []
 
     def walk(o):
@@ -158,7 +158,7 @@ def flatten_numbers(obj) -> list[float]:
         elif isinstance(o, bool):
             return
         elif isinstance(o, (int, float)):
-            if o == o and abs(o) not in (float("inf"),):
+            if math.isfinite(o):
                 angka.append(float(o))
         elif isinstance(o, str):
             for iso in ISO_DATE.findall(o):
@@ -171,8 +171,8 @@ def flatten_numbers(obj) -> list[float]:
     return angka + [abs(a) for a in angka]
 
 
+# Token angka di narasi yang tidak punya padanan di payload.
 def check_numbers(text: str, allowed, tol_abs: float = 0.5, tol_rel: float = 0.005) -> list[str]:
-    """Token angka di narasi yang tidak punya padanan di payload."""
     salah = []
     for token in NUMBER.findall(text):
         kandidat = parse_number(token)
@@ -209,6 +209,13 @@ def call_llm(messages, timeout: int = 90):
             pilihan.get("finish_reason", "stop"))
 
 
+# Format angka Indonesia: 42500 -> "42.500", 3.2 -> "3,2".
+def _id(x) -> str:
+    if isinstance(x, int):
+        return f"{x:,}".replace(",", ".")
+    return str(x).replace(".", ",")
+
+
 def template(payload: dict) -> str:
     p7 = payload.get("perubahan_7_hari_persen")
     p30 = payload.get("perubahan_30_hari_persen")
@@ -218,27 +225,27 @@ def template(payload: dict) -> str:
     kalimat = [
         f"Per {payload['tanggal_data']}, harga {payload['komoditas']} rata-rata "
         f"{payload['jumlah_kabkota_disurvei']} kabupaten/kota tercatat "
-        f"{payload['harga_rata_provinsi']} rupiah per {payload['satuan']}."
+        f"{_id(payload['harga_rata_provinsi'])} rupiah per {payload['satuan']}."
     ]
     if p7 is not None and p30 is not None:
         kalimat.append(
-            f"Dibanding 7 hari sebelumnya berubah {p7} persen dan dibanding 30 hari sebelumnya "
-            f"{p30} persen, dengan harga tertinggi {payload['kabkota_termahal']['harga']} rupiah di "
+            f"Dibanding 7 hari sebelumnya berubah {_id(p7)} persen dan dibanding 30 hari sebelumnya "
+            f"{_id(p30)} persen, dengan harga tertinggi {_id(payload['kabkota_termahal']['harga'])} rupiah di "
             f"{payload['kabkota_termahal']['nama']} serta terendah "
-            f"{payload['kabkota_termurah']['harga']} rupiah di {payload['kabkota_termurah']['nama']}."
+            f"{_id(payload['kabkota_termurah']['harga'])} rupiah di {payload['kabkota_termurah']['nama']}."
         )
     if 7 in ramalan and 30 in ramalan:
         kalimat.append(
             f"Perkiraan model {akurasi.get('model', 'lightgbm')} untuk 7 hari ke depan "
-            f"{ramalan[7]} rupiah dan 30 hari ke depan {ramalan[30]} rupiah; MASE "
-            f"{akurasi.get('mase', '-')} dihitung agregat pada uji "
+            f"{_id(ramalan[7])} rupiah dan 30 hari ke depan {_id(ramalan[30])} rupiah; MASE "
+            f"{_id(akurasi.get('mase', '-'))} dihitung agregat pada uji "
             f"{akurasi.get('horizon_uji_hari', 7)} hari terakhir."
         )
     return " ".join(kalimat)
 
 
+# Kembalikan (narasi, status, percobaan, model).
 def compose(payload: dict) -> tuple[str, str, int, str]:
-    """Kembalikan (narasi, status, percobaan, model)."""
     allowed = flatten_numbers(payload)
     messages = [
         {"role": "system", "content": SYSTEM_PROMPT},

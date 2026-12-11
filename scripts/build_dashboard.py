@@ -1,10 +1,9 @@
-"""Bangun dashboard Metabase "Siskaperbapo Price Intelligence" dari sql/03_metabase_queries.sql.
-
-Idempoten: kartu dicocokkan per nama (dibuat atau diperbarui), dashboard ditulis ulang utuh
-(tab, kartu, filter). Koneksi Postgres di Metabase harus sudah ada (lihat README).
-
-    python scripts/build_dashboard.py --key-file <file berisi API key Metabase>
-"""
+# Bangun dashboard Metabase "Siskaperbapo Price Intelligence" dari sql/03_metabase_queries.sql.
+#
+# Idempoten: kartu dicocokkan per nama (dibuat atau diperbarui), dashboard ditulis ulang utuh
+# (tab, kartu, filter). Koneksi Postgres di Metabase harus sudah ada (lihat README).
+#
+#     python scripts/build_dashboard.py --key-file <file berisi API key Metabase>
 
 from __future__ import annotations
 
@@ -121,10 +120,12 @@ KARTU = {
          "graph.y_axis.title_text": "Volatilitas harian (%)",
          "series_settings": {"volatilitas_persen": {"color": BIRU}}}, TAB_DISPARITAS, (17, 12, 12, 9)),
     "kurva_mase": (
-        "MASE per horizon: di bawah 1 = lebih baik dari seasonal naive", "Jendela uji 30 hari terakhir, semua "
-        "komoditas fokus dan kab/kota. Tidak mengikuti filter komoditas.", "line",
+        "MASE per horizon (kecil = lebih baik)", "MAE dibagi rata-rata perubahan harga harian di data latih "
+        "(Hyndman & Koehler 2006). Garis 1 = galat setara menebak harga kemarin di data latih; wajar dilewati "
+        "pada horizon panjang. Jendela uji 30 hari terakhir, semua komoditas fokus dan kab/kota. "
+        "Tidak mengikuti filter komoditas.", "line",
         {"graph.dimensions": ["horizon", "model"], "graph.metrics": ["mase"],
-         "graph.show_goal": True, "graph.goal_value": 1, "graph.goal_label": "seasonal naive",
+         "graph.show_goal": True, "graph.goal_value": 1, "graph.goal_label": "naive 1 hari (data latih)",
          "graph.x_axis.title_text": "Horizon (hari)", "graph.y_axis.title_text": "MASE",
          "series_settings": {m: {"color": c, "line.marker_enabled": False} for m, c in (
              ("lightgbm_delta", BIRU), ("naive", ORANYE), ("seasonal_naive", AQUA),
@@ -172,7 +173,7 @@ def main() -> None:
     db = next(d for d in api("GET", "/database")["data"] if d["name"] == DB_NAME)
     ada = {c["name"]: c for c in api("GET", "/card") if not c.get("archived")}
 
-    kartu_id = {}
+    kartu_id, gagal = {}, []
     for k, (judul, desk, display, viz, _, _) in KARTU.items():
         native: dict = {"query": kueri[k]}
         if k in PAKAI_FILTER:
@@ -184,8 +185,12 @@ def main() -> None:
         c = api("PUT", f"/card/{ada[judul]['id']}", body) if judul in ada else api("POST", "/card", body)
         kartu_id[k] = c["id"]
         hasil = api("POST", f"/card/{c['id']}/query")
-        err = hasil.get("error") or ""
-        print(f"{k:22s} kartu {c['id']:3d}  {hasil.get('status')}  {hasil.get('row_count')} baris {err[:120]}")
+        print(f"{k:22s} kartu {c['id']:3d}  {hasil.get('status')}  {hasil.get('row_count')} baris")
+        if hasil.get("status") != "completed":
+            gagal.append(f"{k}: {str(hasil.get('error'))[:200]}")
+
+    if gagal:
+        raise SystemExit("kueri kartu gagal, dashboard tidak ditulis:\n" + "\n".join(gagal))
 
     dash = next((d for d in api("GET", "/dashboard") if d["name"] == DASH_NAME), None) \
         or api("POST", "/dashboard", {"name": DASH_NAME})

@@ -1,4 +1,4 @@
-"""CLI: python -m pipeline.run [clean|forecast|narrate|all]."""
+# CLI: python -m pipeline.run [clean|forecast|narrate|all]
 
 from __future__ import annotations
 
@@ -36,7 +36,7 @@ def step_forecast(conn) -> None:
         evaluasi[evaluasi["horizon"].isin([7, 14, 30])]
         .pivot_table(index="horizon", columns="model", values="mase")
     )
-    print("\nMASE per horizon (di atas 1 berarti kalah dari seasonal naive):")
+    print("\nMASE per horizon (kecil = lebih baik; bandingkan antar model di horizon yang sama):")
     print(ringkas.round(3).to_string())
     print(f"\nprediksi tersimpan: {len(prediksi):,} baris, origin {prediksi['origin'].max():%Y-%m-%d}")
 

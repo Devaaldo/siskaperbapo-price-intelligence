@@ -11,13 +11,13 @@ Sumber mentah ada di Postgres lokal PC Elysia, tabel `siskaperbapo.harga_kabkota
 
 | Item | Nilai |
 |---|---|
-| Baris | 2.803.146 |
-| Rentang | 2023-10-28 s.d. 2026-11-01 (1.101 hari) |
+| Baris | 2.902.440 |
+| Rentang | 2023-10-28 s.d. 2026-12-10 (1.140 hari, 0 hari bolong) |
 | Komoditas | 67 |
 | Kabupaten/kota | 38 |
 
 `avg_price = 0` berarti komoditas tersebut tidak disurvei di kab/kota itu pada hari itu
-(420.778 baris, 15%). Bukan harga nol. Di tabel bersih nilainya jadi `NULL`, dan setiap
+(436.663 baris, 15,04%). Bukan harga nol. Di tabel bersih nilainya jadi `NULL`, dan setiap
 agregasi memakai `WHERE harga IS NOT NULL`.
 
 Komoditas fokus (190 deret waktu): Beras Premium, Telur Ayam Ras, Bawang Merah,
@@ -34,9 +34,12 @@ pipeline/db.py                koneksi + query
 pipeline/forecast.py          model, evaluasi, prediksi
 pipeline/narrate.py           ringkasan LLM + pemeriksa angka
 pipeline/run.py               CLI
-scripts/build_dashboard.py    bangun/perbarui dashboard Metabase lewat API
-assets/jatim_kabkota.json     batas 38 kab/kota Jawa Timur (BIG 2026), kunci = kode BPS
-tests/                        uji unit tanpa database
+scripts/build_dashboard.py                     bangun/perbarui dashboard Metabase lewat API
+notebooks/01_eda_dan_evaluasi_forecast.ipynb   audit DWH, EDA, IPA, uji DM HLN, prediksi & narasi
+dags/siskaperbapo_price_intelligence.py        DAG Airflow 3 (4 task harian: cek mentah s.d. narasi)
+Dockerfile.airflow                             image Airflow 3.3.2 dengan libgomp1 & dependensi pipeline
+assets/jatim_kabkota.json                      batas 38 kab/kota Jawa Timur (BIG 2026), kunci = kode BPS
+tests/                                         uji unit tanpa database (pipeline + struktur DAG)
 ```
 
 ## Menjalankan
@@ -70,30 +73,41 @@ python scripts/build_dashboard.py --key-file <file-berisi-api-key>
 Script ini idempoten: kartu dicocokkan per nama, dashboard (4 tab, filter komoditas)
 ditulis ulang utuh.
 
+Notebook riset dan orkestrasi Airflow 3 opsional:
+
+```bash
+python -m jupyter nbconvert --to notebook --execute --inplace notebooks/01_eda_dan_evaluasi_forecast.ipynb
+docker compose --profile airflow up -d --build   # Airflow UI di http://localhost:8080
+```
+
 ## Metode forecast
 
 Satu model LightGBM per horizon h (1-30 hari), dilatih pada 190 deret sekaligus dengan
-`komoditas` dan `kabkota_id` sebagai fitur kategorikal. Fitur: lag 1/7/30 hari, selisih
-harian dan mingguan, rata-rata 7 hari, volatilitas 30 hari, hari dalam minggu, bulan.
+`komoditas` dan `kabkota_id` sebagai fitur kategorikal. Fitur: harga di hari origin, lag
+1/7/30 hari, selisih harian dan mingguan, rata-rata 7 hari, volatilitas 30 hari, hari dalam
+minggu, bulan.
 
 - Uji: 30 hari terakhir dipakai sebagai jendela uji, data latih hanya origin yang targetnya
   jatuh sebelum jendela uji (tidak ada kebocoran).
-- Lima model dibandingkan: `lightgbm` (level harga), `lightgbm_delta` (selisih terhadap harga
-  origin), `naive` (harga di hari origin), `seasonal_naive` (harga 7 hari sebelum origin),
-  dan `ma7` (rata-rata 7 hari).
-- Metrik: MAE, MAPE, MASE (dibagi rata-rata |y - y_t-7| di data latih; MASE < 1 berarti
-  mengalahkan seasonal naive), dan bias.
+- Lima model dibandingkan di baris uji yang sama: `lightgbm` (level harga), `lightgbm_delta`
+  (selisih terhadap harga terakhir), `naive` (harga terakhir yang diketahui di hari origin),
+  `seasonal_naive` (harga di hari yang sama pada pekan terakhir yang sudah lewat,
+  t+h-7*ceil(h/7)), dan `ma7` (rata-rata 7 hari sampai origin).
+- Metrik: MAE, MAPE, bias, dan MASE (Hyndman & Koehler 2006): MAE dibagi rata-rata
+  |harga_t - harga_t-1| tiap deret di periode latih. Skalanya sama untuk semua horizon, jadi
+  MASE wajar naik seiring horizon; bandingkan antar model di horizon yang sama.
 
 ## Indikator anomali harga (IPA)
 
 Adaptasi Indicator of Food Price Anomalies FAO GIEWS / SDG 2.c.1. Laju tumbuh majemuk
 kuartalan (91 hari) dan tahunan (365 hari) dari rata-rata bergerak 30 hari, distandarkan
-terhadap riwayat deretnya sendiri, lalu IPA = 0,4 x kuartalan + 0,6 x tahunan.
+terhadap riwayat deretnya sendiri sampai tanggal itu (jendela membesar, minimal 180 nilai,
+jadi status historis tidak membaca data sesudahnya), lalu IPA = 0,4 x kuartalan + 0,6 x tahunan.
 Status: normal < 0,5 <= waspada < 1 <= siaga.
 
 Bedanya dengan FAO (wajib disebut di laporan): FAO memakai data bulanan minimal 5 tahun dan
 menstandarkan per bulan kalender dengan bobot; di sini data harian +-3 tahun, jadi
-standardisasi memakai seluruh riwayat deret tanpa bobot. Akibatnya kenaikan musiman ikut
+standardisasi memakai riwayat deret tanpa bobot. Akibatnya kenaikan musiman ikut
 terbaca sebagai anomali, dan harga yang sedang turun dari puncak bisa tetap berstatus siaga.
 
 ## Ringkasan berbantuan LLM
@@ -106,8 +120,9 @@ Kolom `status` mencatat mana yang lolos (`llm`) dan mana yang jatuh ke `template
 
 ## Batasan
 
-- Data berhenti 2026-11-01. DAG ingest bulanan di Airflow masih paused, jadi angka terbaru
-  belum masuk. Jalankan ingest dulu sebelum memakai angka untuk keputusan.
+- Data mentah mencakup 2023-10-28 s.d. 2026-12-10 (setelah backfill 39 hari selesai tanpa hari
+  bolong). Pembaruan harian tetap bergantung pada DAG ingest sumber sebelum DAG analitik di
+  `dags/` dijalankan.
 - Fitur hari besar (Ramadhan, Lebaran, Nataru) belum dibuat eksplisit; model hanya melihat
   bulan dan hari dalam minggu.
 - Forecast bersifat direct per horizon, bukan rekursif, sehingga lintasan antar horizon bisa
@@ -116,28 +131,24 @@ Kolom `status` mencatat mana yang lolos (`llm`) dan mana yang jatuh ke `template
 
 ## Hasil terakhir
 
-Dijalankan 11 Desember 2026 di PC Elysia, origin 1 November 2026 (data terakhir yang tersedia).
+Diukur ulang 11 Desember 2026 setelah perbaikan baseline dan MASE, origin 10 Desember 2026.
+Angka ini dari `forecast_from_frame` di memori; `analytics.*` perlu ditulis ulang dengan
+`python -m pipeline.run all` supaya dashboard dan notebook memakai angka yang sama.
 
-| Tabel | Baris |
-|---|---|
-| `analytics.harga_clean_harian` | 2.803.146 (209.190 baris fokus, 33 di antaranya tanpa harga) |
-| `analytics.hasil_forecast` | 5.700 (2 Nov - 1 Des 2026, 190 deret x 30 hari) |
-| `analytics.evaluasi_model` | 150 (30 horizon x 5 model) |
-| `analytics.ai_ringkasan` | 5 komoditas, semuanya lolos pemeriksaan angka pada percobaan pertama |
-
-MASE, makin kecil makin baik. Di bawah 1 berarti mengalahkan seasonal naive.
+MAE (rupiah), 5.700 baris uji per horizon:
 
 | Horizon | lightgbm | lightgbm_delta | naive | seasonal_naive | ma7 |
 |---|---|---|---|---|---|
-| 7 hari | 0,662 | 0,318 | 0,291 | 0,407 | 0,318 |
-| 14 hari | 0,788 | 0,406 | 0,320 | 0,397 | 0,339 |
-| 30 hari | 0,768 | 0,541 | 0,373 | 0,450 | 0,391 |
+| 1 hari | 394 | 360 | **305** | 1.403 | 858 |
+| 7 hari | 1.465 | 1.581 | **1.403** | 1.403 | 1.581 |
+| 14 hari | 2.214 | 2.374 | 1.759 | 1.759 | **1.627** |
+| 30 hari | 2.600 | 2.483 | **1.817** | 2.205 | 1.971 |
 
-MAE `lightgbm_delta`: 1.218 rupiah (7 hari), 1.365 (14 hari), 2.770 (30 hari).
+Kesimpulan apa adanya: **`naive` (harga terakhir) belum terkalahkan oleh LightGBM di horizon
+mana pun pada jendela uji ini.** Versi sebelumnya melaporkan `lightgbm_delta` unggul di h=1-6;
+itu artefak, karena baseline `naive` waktu itu memakai harga sehari sebelum origin. Satu
+jendela uji 30 hari juga terlalu pendek untuk kesimpulan kuat, jadi langkah berikutnya adalah
+evaluasi rolling-origin di banyak titik uji.
 
-Kesimpulan yang dilaporkan apa adanya: **naive (harga terakhir) masih terbaik di semua horizon.**
-Varian selisih mengalahkan varian level (0,662 -> 0,318 pada 7 hari), tetapi belum mengalahkan
-naive. Harga pangan harian di 38 kab/kota bergerak lambat, sehingga menyalin harga terakhir
-sulit dikalahkan pada horizon 30 hari. Pipeline tetap memakai `lightgbm_delta` (keluarga ML
-terbaik) dan menyimpan naive sebagai pembanding di tabel evaluasi.
-
+Pipeline masih memilih ramalan dari keluarga LightGBM (`lightgbm_delta`), bukan dari `naive`.
+Itu keputusan desain yang harus disebut di laporan.

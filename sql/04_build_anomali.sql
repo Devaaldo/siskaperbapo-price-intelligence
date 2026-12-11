@@ -13,9 +13,12 @@
 --      tahunan = P_t vs P_(t-365 hari).
 --   2. FAO menstandarkan per bulan kalender lintas tahun dengan bobot. Dengan +-2 tahun
 --      riwayat CGR tahunan, simpangan baku per bulan kalender hanya dari 2 titik, jadi di
---      sini distandarkan terhadap seluruh riwayat deret yang sama (tanpa bobot).
+--      sini distandarkan terhadap riwayat deret yang sama (tanpa bobot), memakai jendela
+--      yang membesar: status di tanggal t hanya memakai CGR sampai t. Tanpa itu status
+--      historis ikut membaca data sesudahnya, dan tidak lagi jujur sebagai peringatan dini.
 --      Konsekuensi: kenaikan musiman (Ramadhan, Nataru) ikut terbaca sebagai anomali.
---   3. Status hanya dihitung kalau kedua komponen ada (tanggal >= +-2024-10).
+--   3. Komponen baru dihitung setelah ada minimal 180 nilai CGR, jadi status pertama
+--      muncul 2025-05-08 (CGR tahunan baru ada mulai +-2024-10).
 --
 -- Idempoten: TRUNCATE + INSERT, seperti 02_build_clean.sql.
 
@@ -57,10 +60,15 @@ cgr as (
 ),
 z as (
     select cgr.*,
-           (cgr_kuartal - avg(cgr_kuartal) over s) / nullif(stddev_samp(cgr_kuartal) over s, 0) as ipa_kuartal,
-           (cgr_tahun   - avg(cgr_tahun)   over s) / nullif(stddev_samp(cgr_tahun)   over s, 0) as ipa_tahun
+           case when count(cgr_kuartal) over s >= 180 then
+               (cgr_kuartal - avg(cgr_kuartal) over s) / nullif(stddev_samp(cgr_kuartal) over s, 0)
+           end as ipa_kuartal,
+           case when count(cgr_tahun) over s >= 180 then
+               (cgr_tahun - avg(cgr_tahun) over s) / nullif(stddev_samp(cgr_tahun) over s, 0)
+           end as ipa_tahun
     from cgr
-    window s as (partition by kabkota_id, bp_id)
+    -- jendela membesar: hanya riwayat sampai tanggal itu
+    window s as (partition by kabkota_id, bp_id order by tanggal rows between unbounded preceding and current row)
 )
 select tanggal, bp_id, komoditas, kabkota_id, kode_kabupaten_kota, kabkota,
        harga_ma30, cgr_kuartal, cgr_tahun, ipa_kuartal, ipa_tahun,
