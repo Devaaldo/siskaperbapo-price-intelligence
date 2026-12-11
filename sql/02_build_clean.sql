@@ -4,7 +4,7 @@
 -- Idempoten: tabel dibuat sekali, isinya diganti tiap run (TRUNCATE + INSERT)
 -- sehingga OID tabel tetap dan metadata Metabase tidak patah.
 --
--- Densitas: setiap deret (kabkota_id, bp_id) punya baris di semua 1.101 tanggal
+-- Densitas: setiap deret (kabkota_id, bp_id) punya baris di semua tanggal
 -- (lihat 01_check_raw.sql kueri 4), jadi LAG(harga, n) = n hari kalender.
 --
 -- Kolom fokus: 5 komoditas yang dipakai untuk forecast.

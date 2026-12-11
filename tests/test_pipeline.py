@@ -1,4 +1,4 @@
-"""Uji unit tanpa database: forecast sintetis dan pemeriksa angka narasi."""
+# Uji unit tanpa database: forecast sintetis dan pemeriksa angka narasi.
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import pandas as pd
 import pytest
 
 from pipeline import narrate
-from pipeline.forecast import forecast_from_frame, prepare
+from pipeline.forecast import forecast_from_frame, prepare, with_target
 
 
 def panel_sintetis(hari: int = 150, n_komoditas: int = 2, n_kabkota: int = 3) -> pd.DataFrame:
@@ -47,7 +47,7 @@ def test_prepare_menambah_kalender_dan_kategori():
 
 def test_forecast_menghasilkan_30_horizon_tanpa_kebocoran():
     df = panel_sintetis()
-    evaluasi, prediksi = forecast_from_frame(df)
+    evaluasi, prediksi, uji = forecast_from_frame(df)
 
     origin = pd.to_datetime(df["tanggal"]).max()
     assert set(prediksi["horizon"]) == set(range(1, 31))
@@ -60,8 +60,25 @@ def test_forecast_menghasilkan_30_horizon_tanpa_kebocoran():
     assert set(evaluasi["model"]) == {"lightgbm", "lightgbm_delta", "naive", "seasonal_naive", "ma7"}
     assert set(prediksi["model"]).issubset({"lightgbm", "lightgbm_delta"})
     assert np.isfinite(evaluasi["mase"]).all()
-    # Uji MASE hanya memakai baris dengan target di 30 hari terakhir, jadi n_obs <= 30 x deret.
+    # Uji hanya memakai baris dengan target di 30 hari terakhir, jadi n_obs <= 30 x deret.
     assert evaluasi["n_obs"].max() <= 30 * df.groupby(["komoditas", "kabkota_id"]).ngroups
+    # semua model dinilai di baris yang sama
+    assert evaluasi.groupby("horizon")["n_obs"].nunique().eq(1).all()
+    assert len(uji) == evaluasi["n_obs"].sum()
+
+
+def test_baseline_naive_dan_seasonal_naive_tanpa_kebocoran():
+    d = prepare(panel_sintetis(hari=60, n_komoditas=1, n_kabkota=1))
+    harga = d.set_index("origin")["harga"]
+    for h in (1, 3, 7, 8, 30):
+        t = with_target(d, h).dropna(subset=["y_musiman"]).iloc[-1]
+        assert t["target_tanggal"] - t["origin"] == pd.Timedelta(days=h)
+        # naive = harga di hari origin itu sendiri, bukan sehari sebelumnya
+        assert t["jangkar"] == harga[t["origin"]]
+        # seasonal naive = hari yang sama di pekan terakhir yang sudah diketahui di origin
+        tgl = t["target_tanggal"] - pd.Timedelta(days=7 * -(-h // 7))
+        assert tgl <= t["origin"] and tgl.dayofweek == t["target_tanggal"].dayofweek
+        assert t["y_musiman"] == harga[tgl]
 
 
 def test_metric_mase_dan_bias():
@@ -113,6 +130,6 @@ def test_template_deterministik_dan_memakai_angka_payload():
     }
     teks = narrate.template(payload)
     assert teks == narrate.template(payload)
-    for angka in ("42500", "3.2", "43100", "44200", "0.93"):
+    for angka in ("42.500", "3,2", "43.100", "44.200", "0,93"):
         assert angka in teks
     assert narrate.check_numbers(teks, narrate.flatten_numbers(payload)) == []

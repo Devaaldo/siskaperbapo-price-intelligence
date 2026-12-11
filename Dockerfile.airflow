@@ -1,0 +1,11 @@
+FROM apache/airflow:3.3.2
+
+USER root
+# libgomp1 dibutuhkan lightgbm saat runtime; /opt/airflow/db disiapkan agar non-root Airflow bisa menulis SQLite.
+RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 \
+    && rm -rf /var/lib/apt/lists/* \
+    && mkdir -p /opt/airflow/db /opt/airflow/project \
+    && chown -R airflow:root /opt/airflow/db /opt/airflow/project
+
+USER airflow
+RUN pip install --no-cache-dir "pandas>=2.1" "lightgbm>=4.6,<4.7" "psycopg2-binary>=2.9"

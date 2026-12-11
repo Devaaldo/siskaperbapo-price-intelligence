@@ -1,4 +1,4 @@
-"""Koneksi Postgres dan helper query. Tanpa ORM."""
+# Koneksi Postgres dan helper query. Tanpa ORM.
 
 from __future__ import annotations
 
@@ -11,8 +11,8 @@ import psycopg2
 ROOT = Path(__file__).resolve().parent.parent
 
 
+# Muat .env tanpa menimpa environment yang sudah diisi lebih dulu (mis. PGHOST di container).
 def load_dotenv(path: Path = ROOT / ".env") -> None:
-    """Muat .env tanpa menimpa environment yang sudah diisi lebih dulu."""
     if not path.exists():
         return
     for line in path.read_text(encoding="utf-8").splitlines():
@@ -42,8 +42,8 @@ def query_df(conn, sql: str, params=None) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=columns)
 
 
+# Jalankan satu file SQL (boleh berisi beberapa statement) lalu commit.
 def execute_script(conn, path: Path) -> None:
-    """Jalankan satu file SQL (boleh berisi beberapa statement) lalu commit."""
     with conn.cursor() as cur:
         cur.execute(Path(path).read_text(encoding="utf-8"))
     conn.commit()
