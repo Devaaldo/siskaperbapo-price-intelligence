@@ -1,26 +1,66 @@
 import { LineChart } from "echarts/charts";
-import { GridComponent, LegendComponent, TooltipComponent } from "echarts/components";
+import { GridComponent, MarkLineComponent, TooltipComponent } from "echarts/components";
 import * as echarts from "echarts/core";
 import { CanvasRenderer } from "echarts/renderers";
 import { useEffect, useMemo, useRef } from "react";
-import { fmtRp, type Musiman, type Tren } from "./api";
+import { fmtRp, type Tren } from "./api";
 
-echarts.use([LineChart, GridComponent, TooltipComponent, LegendComponent, CanvasRenderer]);
+echarts.use([LineChart, GridComponent, TooltipComponent, MarkLineComponent, CanvasRenderer]);
 
-const TINTA = "#1e2a22", REDAM = "#6b776e", GARIS = "#dfe4dc";
-const AKTUAL = "#2f5d46", RAMALAN = "#c2603a";
-const TAHUN = { 2024: "#9aa79a", 2025: "#5f7f6b", 2026: "#c2603a" } as Record<number, string>;
-const dasar = {
-  textStyle: { fontFamily: "Plus Jakarta Sans", color: REDAM },
-  grid: { left: 8, right: 16, top: 36, bottom: 8, containLabel: true },
-  tooltip: { trigger: "axis", backgroundColor: "#fff", borderColor: GARIS, textStyle: { color: TINTA } },
-  legend: { top: 0, left: 0, icon: "roundRect", itemWidth: 12, itemHeight: 4, textStyle: { color: REDAM } },
-};
-const sumbuY = { type: "value", scale: true, splitLine: { lineStyle: { color: GARIS } },
-                 axisLabel: { formatter: (v: number) => `${Math.round(v / 1000)}rb` } };
+/*
+Grafik utama prakiraan (pola cone chart): masa lalu garis netral solid, perkiraan garis biru putus-putus
+dengan kerucut kisaran 80% yang melebar, dan garis "hari ini" yang memisahkan keduanya.
+Satu aksen per grafik: biru hanya untuk perkiraan. Warna lolos validate_palette.js mode gelap.
+*/
+const AKTUAL = "#d7ddd8", PERKIRAAN = "#5b97d6", REDAM = "#7c8680", GARIS = "rgba(232,240,234,0.08)";
 
-function useChart(opsi: echarts.EChartsCoreOption | null) {
+export function GrafikPrakiraan({ data, hari, tinggi = 360 }: { data: Tren | null; hari: number; tinggi?: number }) {
   const ref = useRef<HTMLDivElement>(null);
+  const opsi = useMemo(() => {
+    if (!data || !data.aktual.length) return null;
+    const aktual = data.aktual.slice(-hari);
+    const tgl = [...aktual.map((d) => d.tanggal), ...data.ramalan.map((d) => d.tanggal)].map((t) => t.slice(0, 10));
+    const nA = aktual.length, kosong = (n: number) => Array(n).fill(null);
+    // perkiraan disambung ke titik aktual terakhir supaya garis dan kerucut berawal dari harga hari ini
+    const kini = aktual[nA - 1].harga;
+    const label = (v: string) => new Date(v).toLocaleDateString("id-ID", { day: "numeric", month: "short" });
+    return {
+      animationDuration: 700,
+      textStyle: { fontFamily: "Plus Jakarta Sans", color: REDAM },
+      grid: { left: 4, right: 12, top: 16, bottom: 4, containLabel: true },
+      tooltip: {
+        trigger: "axis", backgroundColor: "#1e2320", borderColor: GARIS, textStyle: { color: "#e9ede9", fontSize: 12 },
+        axisPointer: { lineStyle: { color: "rgba(232,240,234,0.24)" } },
+        formatter: (ps: { axisValue: string; seriesName: string; value: number | null }[]) => {
+          const baris = ps.filter((p) => p.value != null && p.seriesName !== "bawah" && p.seriesName !== "lebar");
+          const bawah = ps.find((p) => p.seriesName === "bawah")?.value;
+          const lebar = ps.find((p) => p.seriesName === "lebar")?.value;
+          const rentang = bawah != null && lebar != null && lebar > 0
+            ? `<br/>Kisaran 80%: ${fmtRp(bawah)} sampai ${fmtRp(bawah + lebar)}` : "";
+          return `${label(ps[0].axisValue)}<br/>${baris.map((p) => `${p.seriesName}: ${fmtRp(p.value!)}`).join("<br/>")}${rentang}`;
+        },
+      },
+      xAxis: { type: "category", data: tgl, boundaryGap: false, axisLine: { lineStyle: { color: GARIS } },
+               axisTick: { show: false }, axisLabel: { color: REDAM, formatter: label, hideOverlap: true } },
+      yAxis: { type: "value", scale: true, splitLine: { lineStyle: { color: GARIS } },
+               axisLabel: { color: REDAM, formatter: (v: number) => `${Math.round(v / 1000)}rb` } },
+      series: [
+        { name: "bawah", type: "line", stack: "kerucut", symbol: "none", lineStyle: { opacity: 0 },
+          data: [...kosong(nA - 1), kini, ...data.ramalan.map((d) => d.bawah)] },
+        { name: "lebar", type: "line", stack: "kerucut", symbol: "none", lineStyle: { opacity: 0 },
+          areaStyle: { color: PERKIRAAN, opacity: 0.18 },
+          data: [...kosong(nA - 1), 0, ...data.ramalan.map((d) => d.atas - d.bawah)] },
+        { name: "Harga", type: "line", symbol: "none", lineStyle: { color: AKTUAL, width: 2 },
+          data: [...aktual.map((d) => d.harga), ...kosong(data.ramalan.length)],
+          markLine: { symbol: "none", silent: true, lineStyle: { color: "rgba(232,240,234,0.32)", type: "solid" },
+                      label: { formatter: "hari ini", color: REDAM, position: "insideEndTop" },
+                      data: [{ xAxis: nA - 1 }] } },
+        { name: "Perkiraan", type: "line", symbol: "none", lineStyle: { color: PERKIRAAN, width: 2, type: "dashed" },
+          data: [...kosong(nA - 1), kini, ...data.ramalan.map((d) => d.yhat)] },
+      ],
+    };
+  }, [data, hari]);
+
   useEffect(() => {
     if (!ref.current || !opsi) return;
     const c = echarts.init(ref.current, undefined, { renderer: "canvas" });
@@ -29,53 +69,7 @@ function useChart(opsi: echarts.EChartsCoreOption | null) {
     ro.observe(ref.current);
     return () => { ro.disconnect(); c.dispose(); };
   }, [opsi]);
-  return ref;
-}
 
-export function GrafikTren({ data, tinggi = 340 }: { data: Tren | null; tinggi?: number }) {
-  const opsi = useMemo(() => data && (() => {
-    const tgl = [...data.aktual.map((d) => d.tanggal), ...data.ramalan.map((d) => d.tanggal)].map((t) => t.slice(0, 10));
-    const nA = data.aktual.length, kosong = (n: number) => Array(n).fill(null);
-    // ramalan disambung ke titik aktual terakhir supaya garisnya tidak terputus
-    const sambung = data.aktual[nA - 1].harga;
-    return {
-      ...dasar,
-      tooltip: { ...dasar.tooltip, valueFormatter: (v: number | null) => (v == null ? "-" : fmtRp(v)) },
-      xAxis: { type: "category", data: tgl, boundaryGap: false, axisLine: { lineStyle: { color: GARIS } },
-               axisLabel: { formatter: (v: string) => new Date(v).toLocaleDateString("id-ID", { month: "short" }), interval: 29 } },
-      yAxis: sumbuY,
-      series: [
-        { name: "batas bawah", type: "line", data: [...kosong(nA - 1), sambung, ...data.ramalan.map((d) => d.bawah)],
-          stack: "pita", symbol: "none", lineStyle: { opacity: 0 }, tooltip: { show: false } },
-        { name: "Kisaran 80%", type: "line", stack: "pita", symbol: "none", lineStyle: { opacity: 0 },
-          areaStyle: { color: RAMALAN, opacity: 0.16 }, itemStyle: { color: "#efc6b4" },
-          data: [...kosong(nA - 1), 0, ...data.ramalan.map((d) => d.atas - d.bawah)] },
-        { name: "Harga aktual", type: "line", data: [...data.aktual.map((d) => d.harga), ...kosong(data.ramalan.length)],
-          symbol: "none", lineStyle: { color: AKTUAL, width: 2.2 }, itemStyle: { color: AKTUAL } },
-        { name: "Ramalan", type: "line", data: [...kosong(nA - 1), sambung, ...data.ramalan.map((d) => d.yhat)],
-          symbol: "none", lineStyle: { color: RAMALAN, width: 2.2, type: "dashed" }, itemStyle: { color: RAMALAN } },
-      ],
-      legend: { ...dasar.legend, data: ["Harga aktual", "Ramalan", "Kisaran 80%"] },
-    };
-  })(), [data]);
-  const ref = useChart(opsi);
-  return <div ref={ref} style={{ height: tinggi }} role="img" aria-label="Grafik harga aktual 180 hari dan ramalan 30 hari dengan kisaran 80%" />;
-}
-
-export function GrafikMusiman({ data, tinggi = 300 }: { data: Musiman | null; tinggi?: number }) {
-  const opsi = useMemo(() => data && {
-    ...dasar,
-    tooltip: { ...dasar.tooltip, valueFormatter: (v: number | null) => (v == null ? "-" : fmtRp(v)) },
-    xAxis: { type: "category", data: Array.from({ length: 53 }, (_, i) => i + 1), boundaryGap: false,
-             axisLabel: { formatter: (v: string) => `M${v}`, interval: 7 }, axisLine: { lineStyle: { color: GARIS } } },
-    yAxis: sumbuY,
-    series: [2024, 2025, 2026].map((th) => {
-      const per = Object.fromEntries(data.filter((d) => d.tahun === th).map((d) => [d.minggu, d.harga]));
-      return { name: String(th), type: "line", symbol: "none", connectNulls: false,
-               lineStyle: { color: TAHUN[th], width: th === 2026 ? 2.6 : 1.8 }, itemStyle: { color: TAHUN[th] },
-               data: Array.from({ length: 53 }, (_, i) => per[i + 1] ?? null) };
-    }),
-  }, [data]);
-  const ref = useChart(opsi);
-  return <div ref={ref} style={{ height: tinggi }} role="img" aria-label="Harga rata-rata per minggu untuk tahun 2024, 2025, dan 2026" />;
+  return <div ref={ref} style={{ height: tinggi }} role="img"
+              aria-label={`Harga ${hari} hari terakhir dan perkiraan 30 hari dengan kisaran 80%`} />;
 }

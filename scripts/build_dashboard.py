@@ -185,20 +185,20 @@ posisi kiri/kanan jadi penanda kedua selain warna.
 DASH_PUBLIK = "Pantau Harga Jatim"
 BIRU_TUA, BATA = "#2a6fb0", "#c2603a"
 # kunci kartu publik yang memakai ulang kueri kartu analis
-ALIAS = {"publik_tren": "tren_forecast", "publik_peta": "peta_harga"}
+ALIAS = {"publik_tren": "tren_forecast", "publik_peta": "peta_harga", "publik_musiman": "pola_musiman"}
 KARTU_PUBLIK = {
     "publik_harga": (
-        "Harga rata-rata Jawa Timur hari ini",
+        "Harga rata-rata hari ini",
         "Rata-rata dari 38 kabupaten/kota pada tanggal data terakhir. Satuan mengikuti komoditas (kg atau liter).",
         "scalar", {"scalar.compact_primary_number": False,
                    "column_settings": {'["name","harga"]': {"prefix": "Rp "}}}, None, (0, 0, 8, 3)),
     "publik_ubah7": (
-        "Perubahan harga dibanding seminggu lalu",
+        "Dibanding seminggu lalu",
         "Perubahan harga rata-rata provinsi dibanding 7 hari sebelumnya, dalam persen.",
         "scalar", {},
         None, (0, 8, 8, 3)),
     "publik_tidak_biasa": (
-        "Wilayah dengan harga tidak biasa (dari 38)",
+        "Wilayah harga tidak biasa (dari 38)",
         "Jumlah kabupaten/kota yang kenaikan harganya dalam 3 dan 12 bulan jauh di atas kebiasaannya sendiri "
         "(status waspada atau siaga, indikator anomali harga FAO). 0 berarti semua wilayah masih wajar.",
         "scalar", {}, None, (0, 16, 8, 3)),
@@ -232,6 +232,16 @@ KARTU_PUBLIK = {
                 "series_settings": {"lebih_mahal": {"color": BATA, "title": "Lebih mahal"},
                                     "lebih_murah": {"color": BIRU_TUA, "title": "Lebih murah"}}},
         None, (11, 12, 12, 9)),
+    "publik_musiman": (
+        "Pola tahunan: harga per minggu tiap tahun",
+        "Rata-rata harga per minggu, satu garis per tahun. Puncak yang muncul di minggu yang sama setiap tahun "
+        "biasanya terkait Ramadhan, Lebaran, atau akhir tahun.",
+        "line", {"graph.dimensions": ["minggu_ke", "tahun"], "graph.metrics": ["harga"],
+                 "graph.x_axis.title_text": "Minggu ke-", "graph.y_axis.title_text": "Rupiah",
+                 "series_settings": {"2024": {"color": "#b8c2ba", "line.marker_enabled": False},
+                                     "2025": {"color": "#7f8c83", "line.marker_enabled": False},
+                                     "2026": {"color": BIRU_TUA, "line.marker_enabled": False}}},
+        None, (20, 0, 24, 8)),
 }
 
 

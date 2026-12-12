@@ -1,101 +1,294 @@
-import { useEffect, useState } from "react";
-import { KOMODITAS, ambil, fmtAngka, type Ikhtisar } from "./api";
+import { BookOpen, Database, Info, LayoutDashboard, Menu, X } from "lucide-react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
+import { KOMODITAS, ambil, type Ikhtisar, type Ringkasan } from "./api";
 import { Briefing } from "./briefing";
-import { DashboardPublik } from "./metabase";
-import { Sparkline } from "./mini";
+import { Logo } from "./logo";
+import { KartuMetabase } from "./metabase";
 
 /*
-Satu halaman, urut dari jawaban ke detail:
-1. judul = kalimat temuan untuk komoditas terpilih, terbaca dalam lima detik
-2. papan harga lima komoditas, sekaligus pemilih komoditas
-3. dashboard Metabase publik; filter komoditasnya dikunci dari pilihan di papan
-4. ringkasan AI yang baru dibuat setelah diklik
+Aplikasi dashboard: sidebar kiri (Dashboard, Data, Metode, Tentang), konten kanan.
+Dashboard = kartu-kartu Metabase yang di-embed satu per satu, lalu kartu Ringkasan AI di bawahnya.
+Pergantian halaman dan komoditas memakai View Transitions: indikator aktif meluncur ke pilihan baru
+dan isi halaman berganti dengan transisi; browser tanpa dukungan langsung berganti tanpa animasi.
 */
 
-type Baris = Ikhtisar["komoditas"][number];
+const HALAMAN = [
+  { id: "dashboard", label: "Dashboard", Ikon: LayoutDashboard },
+  { id: "data", label: "Data", Ikon: Database },
+  { id: "metode", label: "Metode", Ikon: BookOpen },
+  { id: "tentang", label: "Tentang", Ikon: Info },
+] as const;
+type IdHalaman = (typeof HALAMAN)[number]["id"];
 
-// arah perubahan ditulis dengan kata, bukan tanda +/-; satu desimal seperti di dashboard.
-// Di bawah 0,05% dianggap stabil supaya tidak muncul "turun 0%".
-const satuDesimal = new Intl.NumberFormat("id-ID", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
-function kataArah(p: number | null): string | null {
-  if (p == null) return null;
-  if (Math.abs(p) < 0.05) return "stabil";
-  return `${p > 0 ? "naik" : "turun"} ${satuDesimal.format(Math.abs(p))}%`;
+const dariHash = (): IdHalaman =>
+  (HALAMAN.find((h) => `#/${h.id}` === window.location.hash)?.id ?? "dashboard") as IdHalaman;
+const tanggal = (s: string) => new Date(s).toLocaleDateString("id-ID", { day: "numeric", month: "long", year: "numeric" });
+
+// jalankan perubahan state di dalam view transition kalau browser mendukung
+function denganTransisi(ubah: () => void) {
+  const doc = document as Document & { startViewTransition?: (cb: () => void) => unknown };
+  if (!doc.startViewTransition || window.matchMedia("(prefers-reduced-motion: reduce)").matches) { ubah(); return; }
+  doc.startViewTransition(() => flushSync(ubah));
 }
 
-const judul = (label: string, kata: string | null) =>
-  kata == null ? label : kata === "stabil" ? `${label} stabil dalam seminggu` : `${label} ${kata} dalam seminggu`;
-
-const tanggalPanjang = (s: string) =>
-  new Date(s).toLocaleDateString("id-ID", { day: "numeric", month: "long", year: "numeric" });
-
 export default function App() {
+  const [halaman, setHalaman] = useState<IdHalaman>(dariHash);
   const [komoditas, setKomoditas] = useState<string>(KOMODITAS[0].nilai);
   const [ikhtisar, setIkhtisar] = useState<Ikhtisar | null>(null);
-  const [galat, setGalat] = useState<string | null>(null);
+  const [laci, setLaci] = useState(false);
 
+  useEffect(() => { ambil<Ikhtisar>("/api/ikhtisar").then(setIkhtisar).catch(() => {}); }, []);
   useEffect(() => {
-    ambil<Ikhtisar>("/api/ikhtisar").then(setIkhtisar)
-      .catch(() => setGalat("Server data tidak menjawab. Muat ulang halaman sebentar lagi."));
+    const ubah = () => denganTransisi(() => { setHalaman(dariHash()); window.scrollTo(0, 0); });
+    window.addEventListener("hashchange", ubah);
+    return () => window.removeEventListener("hashchange", ubah);
   }, []);
 
+  const judul = HALAMAN.find((h) => h.id === halaman)!.label;
   const info = KOMODITAS.find((k) => k.nilai === komoditas)!;
-  const kini = ikhtisar?.komoditas.find((k) => k.komoditas === komoditas);
 
   return (
-    <div className="bingkai">
-      <header className="atas">
-        <span className="merek"><span className="logo" aria-hidden="true">J</span>Pantau Harga Jatim</span>
-        <span className="redam kecil">Harga bahan pokok di 38 kabupaten/kota Jawa Timur</span>
-      </header>
+    <div className="kerangka">
+      <div className={`tirai ${laci ? "buka" : ""}`} onClick={() => setLaci(false)} aria-hidden="true" />
+      <aside className={`sisi ${laci ? "buka" : ""}`} aria-label="Navigasi utama">
+        <div className="sisi-kepala">
+          <span className="merek"><Logo ukuran={36} /><span className="merek-teks"><b>Pantau Harga</b><small>Jawa Timur</small></span></span>
+          <button className="tombol-ikon tutup-laci" onClick={() => setLaci(false)}><X size={18} strokeWidth={1.5} aria-hidden="true" /><span className="sr">Tutup menu</span></button>
+        </div>
+        <nav className="menu">
+          {HALAMAN.map(({ id, label, Ikon }) => (
+            <a key={id} href={`#/${id}`} aria-current={halaman === id ? "page" : undefined} onClick={() => setLaci(false)}>
+              {halaman === id && <span className="menu-aktif" aria-hidden="true" />}
+              <Ikon size={18} strokeWidth={1.5} aria-hidden="true" /><span>{label}</span>
+            </a>
+          ))}
+        </nav>
+        <div className="sisi-kaki">
+          <p>Sumber data Siskaperbapo, Disperindag Jawa Timur</p>
+          {ikhtisar && <p>Data terakhir {tanggal(ikhtisar.tanggal)}</p>}
+        </div>
+      </aside>
 
-      <div className="judul" key={komoditas}>
-        <h1 className="ganti">{kini ? judul(info.label, kataArah(kini.perubahan_7_hari_persen)) : info.label}</h1>
-        {ikhtisar && kini && (
-          <p className="redam ganti">
-            Rata-rata Rp{fmtAngka(kini.harga)} per {info.satuan} dari 38 kabupaten/kota, data {tanggalPanjang(ikhtisar.tanggal)}.
-          </p>
-        )}
+      <div className="isi">
+        <header className="kepala">
+          <div className="kepala-judul">
+            <button className="tombol-ikon tombol-menu" aria-expanded={laci} onClick={() => setLaci(true)}>
+              <Menu size={18} strokeWidth={1.5} aria-hidden="true" /><span className="sr">Buka menu</span>
+            </button>
+            <div>
+              <p className="remah">Pantau Harga Jatim / {judul}</p>
+              {halaman === "dashboard" ? (
+                <h1 key={komoditas} className="judul-komoditas">
+                  Harga <span className="judul-sorot">{info.label.toLowerCase()}</span> di Jawa Timur
+                </h1>
+              ) : <h1>{judul}</h1>}
+              {halaman === "dashboard" && ikhtisar && (
+                <p className="sub">Data {tanggal(ikhtisar.tanggal)}, rata-rata 38 kabupaten/kota, per {info.satuan}</p>
+              )}
+            </div>
+          </div>
+          {halaman === "dashboard" && (
+            <div className="segmen" role="radiogroup" aria-label="Komoditas">
+              {KOMODITAS.map((k) => (
+                <button key={k.nilai} role="radio" aria-checked={k.nilai === komoditas}
+                        onClick={() => denganTransisi(() => setKomoditas(k.nilai))}>
+                  {k.nilai === komoditas && <span className="segmen-aktif" aria-hidden="true" />}
+                  <span>{k.pendek}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </header>
+
+        <main className="halaman" key={halaman}>
+          {halaman === "dashboard" && <Dashboard komoditas={komoditas} />}
+          {halaman === "data" && <HalamanData ikhtisar={ikhtisar} />}
+          {halaman === "metode" && <HalamanMetode />}
+          {halaman === "tentang" && <HalamanTentang />}
+        </main>
+
+        <footer>
+          Perkiraan adalah hasil model statistik, bukan pernyataan resmi pemerintah. Batas wilayah: Badan Informasi Geospasial 2026.
+        </footer>
       </div>
-
-      {galat && <p className="galat" role="alert">{galat}</p>}
-
-      <div className="papan" role="radiogroup" aria-label="Pilih komoditas">
-        {KOMODITAS.map((k) => (
-          <Ubin key={k.nilai} label={k.label} satuan={k.satuan} aktif={k.nilai === komoditas}
-                baris={ikhtisar?.komoditas.find((x) => x.komoditas === k.nilai)} pilih={() => setKomoditas(k.nilai)} />
-        ))}
-      </div>
-
-      <section className="dashboard" aria-label={`Dashboard harga ${info.label.toLowerCase()}`}>
-        <div key={komoditas} className="ganti"><DashboardPublik komoditas={komoditas} /></div>
-      </section>
-
-      <section className="panel panel-briefing">
-        <Briefing komoditas={komoditas} label={info.label} />
-      </section>
-
-      <footer>
-        Sumber: Siskaperbapo, Dinas Perindustrian dan Perdagangan Provinsi Jawa Timur. Batas wilayah: Badan Informasi
-        Geospasial 2026. Perkiraan adalah hasil model statistik, bukan pernyataan resmi pemerintah.
-      </footer>
     </div>
   );
 }
 
-function Ubin({ label, satuan, baris, aktif, pilih }:
-              { label: string; satuan: string; baris?: Baris; aktif: boolean; pilih: () => void }) {
-  const p = baris?.perubahan_7_hari_persen ?? null;
-  const kata = kataArah(p);
-  const tidakBiasa = baris ? baris.siaga + baris.waspada : 0;
+/*
+Embed Metabase OSS tidak bisa lebih pendek dari sekitar 600px (angka scalar ditaruh di tengah area itu),
+jadi empat angka utama dibaca langsung dari API (database yang sama) dan grafiknya dari kartu Metabase.
+*/
+const TINGGI_METABASE = 600;
+const satuDesimal = new Intl.NumberFormat("id-ID", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+
+function Dashboard({ komoditas }: { komoditas: string }) {
+  const info = KOMODITAS.find((k) => k.nilai === komoditas)!;
+  const [ring, setRing] = useState<Ringkasan | null>(null);
+  useEffect(() => {
+    setRing(null);
+    ambil<Ringkasan>(`/api/ringkasan?komoditas=${encodeURIComponent(komoditas)}`).then(setRing).catch(() => {});
+  }, [komoditas]);
+
+  const h = ring?.harga;
+  const r30 = ring?.ramalan.find((x) => x.horizon === 30);
+  const ubah = h?.perubahan_7_hari_persen ?? null;
+  const ke30 = h && r30 ? (r30.yhat / h.harga_rata - 1) * 100 : null;
+  const tidakBiasa = ring ? (ring.status_anomali.waspada ?? 0) + (ring.status_anomali.siaga ?? 0) : null;
+  const arah = (p: number | null) => p == null ? "" : Math.abs(p) < 0.05 ? "stabil" : `${p > 0 ? "naik" : "turun"} ${satuDesimal.format(Math.abs(p))}%`;
+  const kelas = (p: number | null) => p == null || Math.abs(p) < 0.05 ? "" : p > 0 ? "naik" : "turun";
+
   return (
-    <button className="ubin" role="radio" aria-checked={aktif} onClick={pilih}>
-      <span className="ubin-nama">{label}</span>
-      <span className="ubin-harga">{baris ? `Rp${fmtAngka(baris.harga)}` : "…"}<small>/{satuan}</small></span>
-      <span className={`ubin-arah ${kata?.split(" ")[0] ?? ""}`}>{kata && kata !== "stabil" ? `${kata} seminggu` : kata}</span>
-      {baris && <Sparkline data={baris.spark} warna={aktif ? "var(--bingkai)" : "var(--hutan)"} tinggi={34} />}
-      {/* hanya tampil kalau memang ada kab/kota berstatus waspada atau siaga */}
-      {tidakBiasa > 0 && <span className="ubin-tanda">{tidakBiasa} wilayah harganya tidak biasa</span>}
-    </button>
+    <div className="grid">
+      <Kartu kelas="sel-3 kpi">
+        <p className="label">Harga rata-rata hari ini</p>
+        <p className="kpi-angka">{h ? <>Rp<Hitung ke={Math.round(h.harga_rata)} /></> : "…"}<small>/{info.satuan}</small></p>
+        <p className="label">{h ? `${h.kabkota_disurvei} kabupaten/kota tersurvei` : ""}</p>
+      </Kartu>
+      <Kartu kelas="sel-3 kpi">
+        <p className="label">Dibanding seminggu lalu</p>
+        <p className={`kpi-angka ${kelas(ubah)}`}>{h ? arah(ubah) || "belum ada" : "…"}</p>
+        <p className="label">perubahan harga rata-rata provinsi</p>
+      </Kartu>
+      <Kartu kelas="sel-3 kpi">
+        <p className="label">Perkiraan 30 hari</p>
+        <p className="kpi-angka">{r30 ? <>Rp<Hitung ke={Math.round(r30.yhat)} /></> : "…"}<small>/{info.satuan}</small></p>
+        <p className={`label ${kelas(ke30)}`}>{r30 ? `${arah(ke30)} dari hari ini` : ""}</p>
+      </Kartu>
+      <Kartu kelas="sel-3 kpi">
+        <p className="label">Wilayah harga tidak biasa</p>
+        <p className="kpi-angka">{tidakBiasa != null ? <Hitung ke={tidakBiasa} /> : "…"}<small> dari 38</small></p>
+        <p className="label">status waspada atau siaga</p>
+      </Kartu>
+      <Kartu kelas="sel-12"><KartuMetabase kunci="publik_tren" komoditas={komoditas} tinggi={TINGGI_METABASE} /></Kartu>
+      <Kartu kelas="sel-6"><KartuMetabase kunci="publik_peta" komoditas={komoditas} tinggi={TINGGI_METABASE} /></Kartu>
+      <Kartu kelas="sel-6"><KartuMetabase kunci="publik_ujung" komoditas={komoditas} tinggi={TINGGI_METABASE} /></Kartu>
+      <Kartu kelas="sel-12"><KartuMetabase kunci="publik_musiman" komoditas={komoditas} tinggi={TINGGI_METABASE} /></Kartu>
+      <Kartu kelas="sel-12 kartu-ai"><Briefing komoditas={komoditas} label={info.label} /></Kartu>
+    </div>
+  );
+}
+
+// kartu muncul sekali saat pertama masuk layar
+function Kartu({ kelas, children }: { kelas: string; children: ReactNode }) {
+  const ref = useRef<HTMLElement>(null);
+  const [terlihat, setTerlihat] = useState(false);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const io = new IntersectionObserver(([e]) => { if (e.isIntersecting) { setTerlihat(true); io.disconnect(); } }, { rootMargin: "0px 0px -40px 0px" });
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
+  return <section ref={ref} className={`kartu sel ${kelas} ${terlihat ? "terlihat" : ""}`}>{children}</section>;
+}
+
+// angka menghitung naik saat pertama terlihat
+function Hitung({ ke, akhiran = "" }: { ke: number; akhiran?: string }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) { setN(ke); return; }
+    let id = 0;
+    const io = new IntersectionObserver(([e]) => {
+      if (!e.isIntersecting) return;
+      io.disconnect();
+      const mulai = performance.now();
+      const langkah = (t: number) => {
+        const k = Math.min(1, (t - mulai) / 900);
+        setN(Math.round(ke * (1 - Math.pow(1 - k, 3))));
+        if (k < 1) id = requestAnimationFrame(langkah);
+      };
+      id = requestAnimationFrame(langkah);
+    });
+    io.observe(el);
+    return () => { io.disconnect(); cancelAnimationFrame(id); };
+  }, [ke]);
+  return <span ref={ref}>{n.toLocaleString("id-ID")}{akhiran}</span>;
+}
+
+function HalamanData({ ikhtisar }: { ikhtisar: Ikhtisar | null }) {
+  return (
+    <div className="grid">
+      <Kartu kelas="sel-3 statistik"><p className="stat-angka"><Hitung ke={38} /></p><p className="label">kabupaten/kota disurvei</p></Kartu>
+      <Kartu kelas="sel-3 statistik"><p className="stat-angka"><Hitung ke={67} /></p><p className="label">komoditas tercatat</p></Kartu>
+      <Kartu kelas="sel-3 statistik"><p className="stat-angka"><Hitung ke={5} /></p><p className="label">komoditas di dashboard</p></Kartu>
+      <Kartu kelas="sel-3 statistik"><p className="stat-angka">Okt 2023</p><p className="label">awal data harian</p></Kartu>
+
+      <Kartu kelas="sel-7 teks">
+        <h2>Dari mana datanya</h2>
+        <p>Harga harian berasal dari Siskaperbapo (Sistem Informasi Ketersediaan dan Perkembangan Harga Bahan Pokok),
+          dikelola Dinas Perindustrian dan Perdagangan Provinsi Jawa Timur. Petugas di 38 kabupaten/kota mencatat harga
+          bahan pokok di pasar setiap hari.</p>
+        <h2>Bagaimana data dibersihkan</h2>
+        <ul>
+          <li>Harga nol berarti komoditas tidak disurvei hari itu, jadi dianggap kosong, bukan gratis.</li>
+          <li>Harga provinsi adalah rata-rata kabupaten/kota yang tersurvei pada tanggal itu.</li>
+          <li>Kode wilayah yang kosong diisi dari catatan lain wilayah yang sama, supaya peta tidak bolong.</li>
+        </ul>
+      </Kartu>
+      <Kartu kelas="sel-5 teks">
+        <h2>Komoditas di dashboard</h2>
+        <ul className="daftar-garis">
+          {KOMODITAS.map((k) => <li key={k.nilai}><span>{k.label}</span><span className="label">per {k.satuan}</span></li>)}
+        </ul>
+        {ikhtisar && <p className="label">Data terakhir {tanggal(ikhtisar.tanggal)}</p>}
+        <h2>Batas wilayah peta</h2>
+        <p>Badan Informasi Geospasial, 2026.</p>
+      </Kartu>
+    </div>
+  );
+}
+
+function HalamanMetode() {
+  return (
+    <div className="grid">
+      <Kartu kelas="sel-6 teks">
+        <h2>Cara perkiraan dibuat</h2>
+        <p>Enam cara meramal diuji di 12 periode 30 hari selama setahun terakhir: harga terakhir, harga pekan lalu,
+          rata-rata 7 hari, LightGBM, LightGBM selisih, dan gabungan harga terakhir dengan LightGBM.</p>
+        <p>Yang paling tepat dipilih per komoditas dan per jarak hari. Untuk sampai sekitar dua minggu, harga terakhir
+          paling sulit dikalahkan; di jarak lebih jauh, gabungan lebih tepat pada cabe, bawang, dan telur.</p>
+      </Kartu>
+      <Kartu kelas="sel-6 teks">
+        <h2>Kisaran perkiraan</h2>
+        <p>Kisaran 80% dibentuk dari kesalahan perkiraan di 6 periode uji lama, lalu diperiksa di 6 periode uji baru:
+          rata-rata harga sebenarnya masuk kisaran 86 dari 100 kali.</p>
+        <h2>Harga tidak biasa</h2>
+        <p>Diadaptasi dari indikator anomali harga pangan FAO (SDG 2.c.1): laju kenaikan 3 dan 12 bulan dibandingkan dengan
+          riwayat wilayah itu sendiri. Nilai 0,5 ke atas berstatus waspada, 1 ke atas siaga.</p>
+      </Kartu>
+      <Kartu kelas="sel-12 teks">
+        <h2>Ringkasan AI</h2>
+        <p>Ringkasan ditulis model bahasa Gemma 4 hanya dari angka di database. Setiap angka di teksnya dicocokkan ulang;
+          kalau ada yang tidak cocok, model diminta menulis ulang, dan kalau masih salah, ringkasan disusun dari templat.</p>
+        <h2>Batasan</h2>
+        <p>Model hanya memakai riwayat harga dan kalender hari besar, belum cuaca, panen, atau pasokan. Data baru sekitar
+          tiga tahun, jadi baru ada tiga kali Lebaran untuk dipelajari.</p>
+      </Kartu>
+    </div>
+  );
+}
+
+const TUMPUKAN = ["PostgreSQL", "Python, pandas, LightGBM", "Apache Airflow", "Metabase", "FastAPI", "React dan Vite", "Gemma 4"];
+
+function HalamanTentang() {
+  return (
+    <div className="grid">
+      <Kartu kelas="sel-7 teks">
+        <h2>Tentang Pantau Harga Jatim</h2>
+        <p>Dashboard ini memantau harga lima bahan pokok di 38 kabupaten/kota Jawa Timur, memperkirakan harga 30 hari ke
+          depan, dan menandai wilayah yang harganya naik tidak biasa.</p>
+        <h2>Pembuat</h2>
+        <p>Dibuat oleh Akbar Pradana sebagai proyek akhir magang SEAL.</p>
+      </Kartu>
+      <Kartu kelas="sel-5 teks">
+        <h2>Dibangun dengan</h2>
+        <ul className="daftar-garis">{TUMPUKAN.map((t) => <li key={t}>{t}</li>)}</ul>
+      </Kartu>
+    </div>
   );
 }
