@@ -51,10 +51,10 @@ tests/                                         uji unit tanpa database (pipeline
 
 ## Menjalankan
 
-Dijalankan di PC Elysia (tempat Postgres-nya). Butuh Python 3.11+ dengan
-`pandas`, `lightgbm`, `psycopg2-binary`.
+Dijalankan di PC Elysia (tempat Postgres-nya). Butuh Python 3.11+.
 
 ```bash
+pip install -e ".[dev]"   # pandas, lightgbm, scikit-learn, psycopg2, pytest
 cp .env.example .env      # isi PGPASSWORD, LLM_BASE_URL, LLM_API_KEY (opsional: SISKAPERBAPO_APIKEY)
 python -m pipeline.run ingest --dari 2026-12-11 --sampai 2026-12-11   # tarik data harian SPLP
 python -m pipeline.run clean      # harga_clean_harian + anomali_harga
@@ -89,6 +89,18 @@ python -m jupyter nbconvert --to notebook --execute --inplace notebooks/01_eda_d
 python -m jupyter nbconvert --to notebook --execute --inplace notebooks/02_pembanding_statistik.ipynb
 docker compose --profile airflow up -d --build   # Airflow UI di http://localhost:8080
 ```
+
+## Uji
+
+Seluruh `tests/` berjalan tanpa database (deret sintetis dan stub Airflow):
+
+```bash
+python -m pytest -q      # 28 uji: pipeline, ingest, narasi, statistik, DAG, API
+```
+
+GitHub Actions (`.github/workflows/ci.yml`) menjalankan pytest di Python 3.11, memvalidasi
+`deploy/docker-compose.yaml` dengan `docker compose config`, lalu lint + build `web/` di setiap
+push ke `main` dan setiap pull request.
 
 ## Metode forecast
 

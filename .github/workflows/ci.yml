@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    name: pytest dan validasi compose
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -e ".[dev]"
+      - run: python -m pytest -q
+      # compose produksi divalidasi tanpa menyalakan container; menangkap kunci env yang salah tulis
+      - name: Validasi deploy/docker-compose.yaml
+        run: docker compose -f deploy/docker-compose.yaml config -q
+        env:
+          POSTGRES_USER: pantau
+          POSTGRES_PASSWORD: uji
+          POSTGRES_DB: siskaperbapo
+          METABASE_RO_PASSWORD: uji
+          METABASE_SECRET_KEY: uji
+          DOMAIN: uji.duckdns.org
+          ACME_EMAIL: uji@example.com
+          FRONTEND_ORIGIN: https://uji.pages.dev
+
+  web:
+    name: lint dan build frontend
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build

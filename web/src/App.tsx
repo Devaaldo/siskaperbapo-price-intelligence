@@ -132,9 +132,12 @@ const satuDesimal = new Intl.NumberFormat("id-ID", { minimumFractionDigits: 1, m
 function Dashboard({ komoditas }: { komoditas: string }) {
   const info = KOMODITAS.find((k) => k.nilai === komoditas)!;
   const [ring, setRing] = useState<Ringkasan | null>(null);
+  const [galat, setGalat] = useState(false);
   useEffect(() => {
     setRing(null);
-    ambil<Ringkasan>(`/api/ringkasan?komoditas=${encodeURIComponent(komoditas)}`).then(setRing).catch(() => {});
+    setGalat(false);
+    ambil<Ringkasan>(`/api/ringkasan?komoditas=${encodeURIComponent(komoditas)}`)
+      .then(setRing).catch(() => setGalat(true));
   }, [komoditas]);
 
   const h = ring?.harga;
@@ -144,6 +147,18 @@ function Dashboard({ komoditas }: { komoditas: string }) {
   const tidakBiasa = ring ? (ring.status_anomali.waspada ?? 0) + (ring.status_anomali.siaga ?? 0) : null;
   const arah = (p: number | null) => p == null ? "" : Math.abs(p) < 0.05 ? "stabil" : `${p > 0 ? "naik" : "turun"} ${satuDesimal.format(Math.abs(p))}%`;
   const kelas = (p: number | null) => p == null || Math.abs(p) < 0.05 ? "" : p > 0 ? "naik" : "turun";
+
+  if (galat) {
+    return (
+      <div className="grid">
+        <Kartu kelas="sel-12">
+          <p className="galat" role="alert">
+            Angka harga tidak bisa dimuat karena server tidak menjawab. Muat ulang halaman sebentar lagi.
+          </p>
+        </Kartu>
+      </div>
+    );
+  }
 
   return (
     <div className="grid">
@@ -191,7 +206,7 @@ function Kartu({ kelas, children }: { kelas: string; children: ReactNode }) {
 }
 
 // angka menghitung naik saat pertama terlihat
-function Hitung({ ke, akhiran = "" }: { ke: number; akhiran?: string }) {
+function Hitung({ ke }: { ke: number }) {
   const ref = useRef<HTMLSpanElement>(null);
   const [n, setN] = useState(0);
   useEffect(() => {
@@ -213,7 +228,7 @@ function Hitung({ ke, akhiran = "" }: { ke: number; akhiran?: string }) {
     io.observe(el);
     return () => { io.disconnect(); cancelAnimationFrame(id); };
   }, [ke]);
-  return <span ref={ref}>{n.toLocaleString("id-ID")}{akhiran}</span>;
+  return <span ref={ref}>{n.toLocaleString("id-ID")}</span>;
 }
 
 function HalamanData({ ikhtisar }: { ikhtisar: Ikhtisar | null }) {
@@ -289,7 +304,7 @@ function HalamanTentang() {
         <p>Dashboard ini memantau harga lima bahan pokok di 38 kabupaten/kota Jawa Timur, memperkirakan harga 30 hari ke
           depan, dan menandai wilayah yang harganya naik tidak biasa.</p>
         <h2>Pembuat</h2>
-        <p>Muhammad Akbar Pradana — mahasiswa Informatika Universitas Jenderal Achmad Yani Yogyakarta (UNJAYA),
+        <p>Muhammad Akbar Pradana, mahasiswa Informatika Universitas Jenderal Achmad Yani Yogyakarta (UNJAYA),
           sebagai proyek akhir magang Data Engineering &amp; Data Science di SEAL (Social Economic Accelerator Lab).</p>
         <ul className="daftar-garis">
           <li>

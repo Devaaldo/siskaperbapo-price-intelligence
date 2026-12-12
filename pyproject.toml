@@ -1,3 +1,7 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "siskaperbapo-price-intelligence"
 version = "0.1.0"
@@ -6,17 +10,39 @@ requires-python = ">=3.11"
 dependencies = [
     "pandas>=2.1",
     "lightgbm>=4.6,<4.7",
+    # lightgbm.sklearn (LGBMRegressor) menolak jalan tanpa scikit-learn
+    "scikit-learn>=1.3",
     "psycopg2-binary>=2.9",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8"]
+# backend web (api/main.py). Di produksi dipasang oleh Dockerfile.api.
+api = [
+    "fastapi>=0.135",
+    "uvicorn>=0.42",
+]
+# cukup untuk menjalankan seluruh tests/ tanpa database (test_api butuh httpx,
+# test_stat_benchmark butuh statsmodels)
+dev = [
+    "pytest>=8",
+    "httpx>=0.27",
+    "fastapi>=0.135",
+    "statsmodels>=0.14",
+    "scipy>=1.11",
+]
+# tambahan untuk notebook riset 01 dan 02
 research = [
     "statsmodels>=0.14",
     "scipy>=1.11",
     "matplotlib>=3.7",
     "nbformat>=5.10",
+    "jupyter>=1.0",
 ]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+# Hanya pipeline/ yang dipasang sebagai paket. api/ dan scripts/ dijalankan dari akar repo,
+# jadi diimpor lewat sys.path (cwd), sama seperti Dockerfile.api.
+[tool.setuptools]
+packages = ["pipeline"]

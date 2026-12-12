@@ -1,32 +1,29 @@
-# React + TypeScript + Vite
+# Web: Pantau Harga Jatim
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+Frontend publik dashboard harga pangan Jawa Timur. React 19 + Vite 8 + TypeScript, tanpa state
+library dan tanpa CSS framework: satu stylesheet, satu klien API.
 
-Currently, two official plugins are available:
-
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
-
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the Oxlint configuration
-
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `tsrs` and editing `.oxlintrc.json`:
-
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+```bash
+npm ci
+npm run dev      # http://localhost:5173, /api diteruskan ke FastAPI di :8000 (lihat vite.config.ts)
+npm run lint     # oxlint
+npm run build    # tsc -b && vite build -> dist/
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+`VITE_API_URL` = alamat backend saat produksi (Cloudflare Pages). Kosong berarti origin yang
+sama, dipakai saat dev karena Vite meneruskan `/api` ke uvicorn lokal.
+
+## Isi
+
+| Berkas | Fungsi |
+|---|---|
+| `src/App.tsx` | kerangka: sidebar, hash routing (Dashboard, Data, Metode, Tentang), grid 12 kolom, empat KPI dari `/api/ringkasan` |
+| `src/metabase.tsx` | kartu Metabase guest embed lewat `<metabase-question>`, dipasang saat masuk layar (IntersectionObserver), token dari backend |
+| `src/briefing.tsx` | Ringkasan AI on-demand: tombol, tahap SSE nyata (baca data, model menulis, cek angka), teks muncul setelah lolos pemeriksa angka |
+| `src/api.ts` | tipe respons backend, `fetch` JSON, pembaca text/event-stream, format angka Indonesia |
+| `src/styles.css` | seluruh tampilan; gerak memakai view transition + reveal saat scroll, semuanya mati saat `prefers-reduced-motion` |
+| `src/logo.tsx` | tanda tenda pasar dengan garis tren, dipakai juga sebagai favicon |
+
+Dashboard menampilkan kartu Metabase apa adanya (OSS): empat angka utama sengaja dibaca dari API
+sendiri karena embed Metabase tidak bisa lebih pendek dari sekitar 600px. Warna dan font tema
+embed hanya tersedia di Metabase Pro, jadi kartu memakai preset terang.

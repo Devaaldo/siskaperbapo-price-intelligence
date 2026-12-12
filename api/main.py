@@ -298,6 +298,10 @@ class PermintaanBriefing(BaseModel):
 def _boleh(ip: str) -> bool:
     # batas sederhana per IP supaya kuota LLM gratis tidak habis oleh satu pengunjung
     kini = time.time()
+    # buang IP yang sudah diam semenit supaya dict tidak tumbuh terus di endpoint publik
+    if len(_permintaan) > 1000:
+        for lama in [k for k, v in _permintaan.items() if not v or kini - v[-1] >= 60]:
+            _permintaan.pop(lama, None)
     jejak = [t for t in _permintaan.get(ip, []) if kini - t < 60]
     _permintaan[ip] = jejak
     if len(jejak) >= BATAS_PER_MENIT:
