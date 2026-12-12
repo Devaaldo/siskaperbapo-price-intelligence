@@ -9,7 +9,7 @@ analitik, diramal sampai 30 hari ke depan untuk lima komoditas, dan diringkas ol
 yang setiap angkanya dicocokkan ulang dengan data sebelum ditampilkan.
 
 Proyek akhir magang Data Engineering dan Data Science di SEAL (Social Economic Accelerator Lab).
-Kode berjalan penuh dan teruji: 28 uji tanpa database dan CI hijau di setiap push. Deploy ke VM
+Kode berjalan penuh dan teruji: 30 uji tanpa database dan CI hijau di setiap push. Deploy ke VM
 cloud dan naskah laporan akhir menyusul.
 
 ## Data
@@ -146,7 +146,7 @@ ID kartu publik yang boleh ditandatangani untuk embed ditulis ke `api/metabase_i
 Seluruh `tests/` berjalan tanpa database, memakai deret sintetis dan stub Airflow:
 
 ```bash
-python -m pytest -q    # 28 uji: pipeline, ingest, narasi, statistik, DAG, API
+python -m pytest -q    # 30 uji: pipeline, ingest, narasi, statistik, DAG, API, komoditas
 ```
 
 CI (`.github/workflows/ci.yml`) menjalankan pytest di Python 3.11, memvalidasi
@@ -165,7 +165,7 @@ notebooks/  01 EDA dan evaluasi forecast, 02 pembanding Holt-Winters dan SARIMA
 deploy/     compose produksi (Postgres, Metabase, API, Caddy, Airflow) dan runbook VM
 docs/       bahan laporan: poin fakta, delapan tabel terverifikasi, peta sitasi
 assets/     batas 38 kabupaten/kota Jawa Timur (BIG 2026), kunci = kode BPS
-tests/      28 uji tanpa database
+tests/      30 uji tanpa database
 ```
 
 ## Metode
