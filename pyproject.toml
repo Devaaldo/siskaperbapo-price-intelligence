@@ -3,7 +3,7 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "pantau-harga-jatim"
+name = "siskaperbapo-price-intelligence"
 version = "0.1.0"
 description = "Analitik harga bahan pokok Jawa Timur: pembersihan data, forecast 30 hari, dan ringkasan berbantuan LLM."
 requires-python = ">=3.11"

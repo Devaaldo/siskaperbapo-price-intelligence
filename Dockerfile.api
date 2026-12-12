@@ -1,10 +1,9 @@
 FROM python:3.11-slim
 
-# libgomp1 untuk lightgbm (dipakai saat build_dashboard/pipeline dijalankan dari container ini)
-RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 \
-    && rm -rf /var/lib/apt/lists/*
-RUN pip install --no-cache-dir "fastapi>=0.135" "uvicorn>=0.42" "pandas>=2.1" \
-    "lightgbm>=4.6,<4.7" "scikit-learn>=1.3" "psycopg2-binary>=2.9"
+# Container ini hanya membaca schema analytics.* dan menandatangani token guest embed.
+# Model ML (lightgbm, scikit-learn) berjalan di pipeline dan image Airflow, bukan di sini,
+# jadi libgomp1 dan kedua paket itu sengaja tidak dipasang.
+RUN pip install --no-cache-dir "fastapi>=0.135" "uvicorn>=0.42" "pandas>=2.1" "psycopg2-binary>=2.9"
 
 WORKDIR /app
 COPY pipeline ./pipeline

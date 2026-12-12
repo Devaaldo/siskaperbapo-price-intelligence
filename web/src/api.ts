@@ -14,19 +14,6 @@ export type Ikhtisar = {
   komoditas: { komoditas: string; harga: number; perubahan_7_hari_persen: number | null; spark: number[];
                siaga: number; waspada: number }[];
 };
-export type Posisi = { terendah: number; tertinggi: number; rata: number; persentil: number };
-export type Wilayah = { kode: string; kabkota: string; harga: number; selisih_persen: number;
-                        status: "normal" | "waspada" | "siaga" | null; ipa: number | null; volatilitas: number | null };
-export type Tren = {
-  aktual: { tanggal: string; harga: number }[];
-  ramalan: { tanggal: string; horizon: number; model: string; yhat: number; bawah: number; atas: number }[];
-};
-export type Musiman = { tahun: number; minggu: number; harga: number }[];
-export type Evaluasi = {
-  model: { horizon: number; model: string; jendela: number; mae: number; mase: number }[];
-  pilihan: { komoditas: string; model: string; horizon: number }[];
-  cakupan_interval: { komoditas: string; nominal: number; cakupan: number; lebar_rata_pers: number; n_obs: number }[];
-};
 export type EmbedConfig = { instance_url: string; dashboard: number; kartu: Record<string, number> };
 
 export async function ambil<T>(path: string): Promise<T> {
@@ -57,14 +44,6 @@ export async function aliran(path: string, body: unknown, onEvent: (jenis: strin
   }
 }
 
-const rupiah = new Intl.NumberFormat("id-ID", { maximumFractionDigits: 0 });
-const persen = new Intl.NumberFormat("id-ID", { maximumFractionDigits: 1, signDisplay: "exceptZero" });
-export const fmtRp = (n: number) => `Rp${rupiah.format(n)}`;
-export const fmtAngka = (n: number) => rupiah.format(n);
-export const fmtPersen = (n: number) => `${persen.format(n)}%`;
-export const fmtTanggal = (s: string) =>
-  new Date(s).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" });
-
 export const KOMODITAS = [
   { nilai: "Cabe Rawit Merah / kg", label: "Cabe rawit merah", pendek: "Cabe rawit", satuan: "kg" },
   { nilai: "Bawang Merah / kg", label: "Bawang merah", pendek: "Bawang merah", satuan: "kg" },
@@ -73,6 +52,3 @@ export const KOMODITAS = [
   { nilai: "Minyak Goreng Kemasan Premium / liter", label: "Minyak goreng kemasan", pendek: "Minyak goreng", satuan: "liter" },
 ] as const;
 export type Info = (typeof KOMODITAS)[number];
-
-// singkat nama kab/kota untuk label peta: "Kabupaten Ngawi" -> "Ngawi", "Kota Malang" tetap
-export const singkat = (n: string) => n.replace(/^Kabupaten /, "");

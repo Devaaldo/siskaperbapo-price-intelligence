@@ -1,6 +1,6 @@
 # Siskaperbapo Price Intelligence
 
-[![CI](https://github.com/Devaaldo/pantau-harga-jatim/actions/workflows/ci.yml/badge.svg)](https://github.com/Devaaldo/pantau-harga-jatim/actions/workflows/ci.yml)
+[![CI](https://github.com/Devaaldo/siskaperbapo-price-intelligence/actions/workflows/ci.yml/badge.svg)](https://github.com/Devaaldo/siskaperbapo-price-intelligence/actions/workflows/ci.yml)
 [![Lisensi: MIT](https://img.shields.io/badge/lisensi-MIT-blue)](LICENSE)
 
 Dashboard harga bahan pokok Jawa Timur dari data Siskaperbapo, Dinas Perindustrian dan

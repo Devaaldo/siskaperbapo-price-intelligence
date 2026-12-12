@@ -16,7 +16,7 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-DB_NAME = "Siskaperbapo (Postgres Elysia)"
+DB_NAME = "Siskaperbapo"
 DASH_NAME = "Siskaperbapo Price Intelligence"
 FOKUS = ["Cabe Rawit Merah / kg", "Bawang Merah / kg", "Beras Premium / kg",
          "Telur Ayam Ras / kg", "Minyak Goreng Kemasan Premium / liter"]

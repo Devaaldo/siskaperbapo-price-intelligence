@@ -210,7 +210,7 @@ def call_llm(messages, timeout: int = 90):
     base = os.environ.get("LLM_BASE_URL", "").rstrip("/")
     if not base:
         raise RuntimeError("LLM_BASE_URL belum diisi")
-    model = os.environ.get("LLM_MODEL", "Elyhall-Lite")
+    model = os.environ.get("LLM_MODEL", "gemma-4-26b-a4b-it")
     key = os.environ.get("LLM_API_KEY", "")
     body = {"model": model, "messages": messages, "temperature": 0.2, "max_tokens": 1200, "stream": False}
     # opsional: Gemini API menerima reasoning_effort; "minimal" memangkas waktu tunggu Gemma 4
@@ -305,7 +305,7 @@ def compose_bertahap(payload: dict):
         {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
     ]
     for percobaan in (1, 2):
-        yield "menulis", {"percobaan": percobaan, "model": os.environ.get("LLM_MODEL", "Elyhall-Lite")}
+        yield "menulis", {"percobaan": percobaan, "model": os.environ.get("LLM_MODEL", "gemma-4-26b-a4b-it")}
         try:
             teks, model, selesai = call_llm(messages)
         except Exception as exc:  # koneksi, timeout, atau respons tak terduga
