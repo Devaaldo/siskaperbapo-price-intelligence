@@ -62,8 +62,8 @@ Repo private: buat **deploy key** baca-saja.
 ssh-keygen -t ed25519 -f ~/.ssh/github_deploy -N ""
 cat ~/.ssh/github_deploy.pub                   # tempel di GitHub > repo > Settings > Deploy keys (read-only)
 printf 'Host github.com\n  IdentityFile ~/.ssh/github_deploy\n' >> ~/.ssh/config
-git clone git@github.com:Devaaldo/siskaperbapo-price-intelligence.git
-cd siskaperbapo-price-intelligence/deploy
+git clone git@github.com:Devaaldo/pantau-harga-jatim.git
+cd pantau-harga-jatim/deploy
 cp .env.example .env && nano .env
 ```
 
@@ -81,7 +81,8 @@ Isi `.env` (kata sandi pakai `openssl rand -hex 24`, kunci embed `openssl rand -
 
 ## 4. Pindahkan database
 
-Di **PC Elysia** (Git Bash), dari folder repo. Hanya membaca DB lokal:
+Di **mesin yang menyimpan salinan Postgres** (Git Bash), dari folder repo. Perintah ini hanya
+membaca DB lokal:
 
 ```bash
 "/c/Program Files/PostgreSQL/18/bin/pg_dump.exe" -Fc -Z 6 -n siskaperbapo -n analytics \
@@ -94,7 +95,7 @@ Isi kedua skema sekitar 2 GB; file dump terkompresi jauh lebih kecil.
 Di **VM**, nyalakan Postgres dulu lalu restore:
 
 ```bash
-cd ~/siskaperbapo-price-intelligence/deploy
+cd ~/pantau-harga-jatim/deploy
 docker compose up -d db                        # pertama kali: initdb membuat database metabase + role metabase_ro
 docker compose exec -T db pg_restore -U pantau -d siskaperbapo --no-owner --no-privileges < ~/siskaperbapo.dump
 docker compose exec -T db psql -U pantau -d siskaperbapo < hak_baca_metabase.sql
@@ -163,7 +164,7 @@ Setelah alamat `*.pages.dev` jadi, isi `FRONTEND_ORIGIN` di `deploy/.env` dengan
 ## Pembaruan dan perawatan
 
 ```bash
-cd ~/siskaperbapo-price-intelligence && git pull && cd deploy && docker compose up -d --build
+cd ~/pantau-harga-jatim && git pull && cd deploy && docker compose up -d --build
 docker compose exec -T db pg_dump -U pantau -Fc siskaperbapo > ~/cadangan-$(date +%F).dump   # cadangan manual
 ```
 
