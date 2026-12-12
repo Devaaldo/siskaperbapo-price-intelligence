@@ -1,215 +1,217 @@
 # Siskaperbapo Price Intelligence
 
 [![CI](https://github.com/Devaaldo/siskaperbapo-price-intelligence/actions/workflows/ci.yml/badge.svg)](https://github.com/Devaaldo/siskaperbapo-price-intelligence/actions/workflows/ci.yml)
-[![Lisensi: MIT](https://img.shields.io/badge/lisensi-MIT-blue)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-Dashboard harga bahan pokok Jawa Timur dari data Siskaperbapo, Dinas Perindustrian dan
-Perdagangan Provinsi Jawa Timur. Data harian 38 kabupaten/kota dibersihkan menjadi tabel
-analitik, diramal sampai 30 hari ke depan untuk lima komoditas, dan diringkas oleh model bahasa
-yang setiap angkanya dicocokkan ulang dengan data sebelum ditampilkan.
+An analytics pipeline and public dashboard for food prices in East Java, built on the
+[Siskaperbapo](https://siskaperbapo.jatimprov.go.id) dataset published by the provincial office of
+industry and trade. Daily prices for 38 regencies and cities are cleaned into a modelled table,
+forecast 30 days ahead for five staple commodities, and summarised by a language model whose every
+number is checked back against the data before it is shown. The pipeline, API, and frontend are
+complete and tested (30 tests, no database required, CI green); cloud deployment and the written
+report are still pending.
 
-Proyek akhir magang Data Engineering dan Data Science di SEAL (Social Economic Accelerator Lab).
-Kode berjalan penuh dan teruji: 30 uji tanpa database dan CI hijau di setiap push. Deploy ke VM
-cloud dan naskah laporan akhir menyusul.
+It was built as the final project of a data engineering and data science internship at SEAL
+(Social Economic Accelerator Lab).
 
 ## Data
 
 | | |
 |---|---|
-| Sumber | Siskaperbapo, Disperindag Jawa Timur, lewat gerbang SPLP (`api-splp.layanan.go.id`) |
-| Tabel mentah | `siskaperbapo.harga_kabkota`, 2.902.440 baris |
-| Rentang | 2023-10-28 s.d. 2026-12-10, 1.140 hari berurutan, tidak ada tanggal bolong |
-| Cakupan | 67 komoditas, 38 kabupaten/kota |
-| Komoditas fokus | beras premium, telur ayam ras, bawang merah, cabe rawit merah, minyak goreng kemasan |
-| Batas wilayah | Badan Informasi Geospasial 2026, lewat `dmxsan/indonesia-admin-boundaries` |
+| Source | Siskaperbapo, East Java office of industry and trade, through the SPLP gateway (`api-splp.layanan.go.id`); access needs a registered API key |
+| Raw table | `siskaperbapo.harga_kabkota`, 2,902,440 rows |
+| Range | 2023-10-28 to 2026-12-10, 1,140 consecutive days, no missing dates |
+| Coverage | 67 commodities, 38 regencies and cities |
+| Focus commodities | premium rice, chicken eggs, shallots, cayenne chili, packaged cooking oil |
+| Boundaries | Geospatial Information Agency (BIG) 2026, packaged by `dmxsan/indonesia-admin-boundaries` |
 
-Data mentah tidak disertakan di repo: ukurannya 2,9 juta baris dan hak datanya tetap milik sumber.
-Yang ada di repo adalah kode penarik, kode pembersih, dan seluruh query analitik. Menarik data baru
-butuh API key SPLP yang didaftarkan ke pengelola gerbang.
+The raw data is not in this repository: it is 2.9 million rows and its rights stay with the
+source. What is here is the code that pulls, cleans, and models it, plus every analytics query.
 
-Nilai `avg_price = 0` pada data sumber berarti komoditas tidak disurvei di wilayah itu pada hari
-itu, bukan harga nol. Ada 436.663 baris seperti ini (15,04%); di tabel bersih nilainya menjadi
-`NULL` dan tidak ikut agregasi.
+A source value of `avg_price = 0` means the commodity was not surveyed in that regency on that day,
+not that the price was zero. There are 436,663 such rows (15.04%); the clean table turns them into
+`NULL` so they never enter an aggregate.
 
-## Hasil
+## Results
 
-Dievaluasi pada 12 jendela uji 30 hari yang tidak tumpang tindih (cutoff 14 Januari s.d. 10
-Desember 2026), data sampai 10 Desember 2026. MASE rata-rata, kecil lebih baik; bandingkan antar
-model pada horizon yang sama.
+Evaluated on 12 non-overlapping 30-day test windows (cutoffs from 14 January to 10 December 2026),
+data through 10 December 2026. Mean MASE, lower is better; compare models within the same horizon.
 
 | Horizon | naive | kombinasi | lightgbm_delta | lightgbm | ma7 | seasonal_naive |
 |---|---|---|---|---|---|---|
-| 1 hari | **0,901** | 1,096 | 1,308 | 2,083 | 2,772 | 4,629 |
-| 7 hari | **4,629** | 5,429 | 6,503 | 8,732 | 5,845 | 4,629 |
-| 14 hari | **7,674** | 8,489 | 9,880 | 13,129 | 8,615 | 7,674 |
-| 30 hari | **12,838** | 13,300 | 14,910 | 17,664 | 13,481 | 14,099 |
+| 1 day | **0.901** | 1.096 | 1.308 | 2.083 | 2.772 | 4.629 |
+| 7 days | **4.629** | 5.429 | 6.503 | 8.732 | 5.845 | 4.629 |
+| 14 days | **7.674** | 8.489 | 9.880 | 13.129 | 8.615 | 7.674 |
+| 30 days | **12.838** | 13.300 | 14.910 | 17.664 | 13.481 | 14.099 |
 
-MAE rata-rata dalam rupiah, h = 1/7/14/30: `naive` 442 / 1.863 / 2.896 / 4.621, `kombinasi`
-479 / 1.864 / 2.970 / 3.815.
+Mean MAE in rupiah at h = 1/7/14/30: `naive` 442 / 1,863 / 2,896 / 4,621; `kombinasi`
+479 / 1,864 / 2,970 / 3,815.
 
-`naive`, yaitu harga terakhir, masih yang terbaik pada MASE agregat di semua horizon. Harga pangan
-harian bergerak lambat, jadi model paling rumit bukan yang menang. Uji Diebold-Mariano dengan
-koreksi Harvey-Leybourne-Newbold pada galat harian 360 hari: `lightgbm_delta` signifikan lebih buruk
-dari `naive` di h = 1, 7, 14 (p < 0,01), sedangkan `kombinasi` (rata-rata `naive` dan
-`lightgbm_delta`) setara di h = 7 dan 14 lalu signifikan lebih baik di h = 30 (MAE p = 0,034,
-MSE p = 0,031).
+The honest headline is that `naive`, the last observed price, still wins on aggregate MASE at every
+horizon. Daily staple prices move slowly, so the more complex model is not the better one. A
+Diebold-Mariano test with the Harvey-Leybourne-Newbold correction over 360 daily errors shows
+`lightgbm_delta` significantly worse than `naive` at h = 1, 7, and 14 (p < 0.01), while
+`kombinasi` (the average of `naive` and `lightgbm_delta`) matches it at h = 7 and 14 and is
+significantly better at h = 30 (MAE p = 0.034, MSE p = 0.031).
 
-Model produksi dipilih per komoditas dan horizon dari MASE terkecil:
+The production forecast picks a model per commodity and horizon by lowest MASE:
 
-| Komoditas | Horizon memakai `naive` | Horizon memakai `kombinasi` |
+| Commodity | Horizons on `naive` | Horizons on `kombinasi` |
 |---|---|---|
-| Beras Premium | 30 | 0 |
-| Minyak Goreng Kemasan Premium | 30 | 0 |
-| Bawang Merah | 15 | 15 |
-| Cabe Rawit Merah | 12 | 18 |
-| Telur Ayam Ras | 7 | 23 |
+| Premium rice | 30 | 0 |
+| Packaged cooking oil | 30 | 0 |
+| Shallots | 15 | 15 |
+| Cayenne chili | 12 | 18 |
+| Chicken eggs | 7 | 23 |
 
-Komoditas yang harganya relatif diatur (beras, minyak) memakai harga terakhir; komoditas yang
-dibentuk pasar dan bermusim (cabe, bawang, telur) mendapat manfaat model di horizon panjang.
+Commodities with administered prices (rice, cooking oil) stay on the last price. Market-priced,
+seasonal commodities (chili, shallots, eggs) gain from the model at longer horizons.
 
-Interval prediksi diuji dengan kalibrasi terpisah: kuantil galat dari 6 jendela lama, cakupannya
-diukur di 6 jendela baru yang tidak ikut kalibrasi.
+Prediction intervals are validated out of sample: error quantiles come from 6 older windows and
+coverage is measured on 6 newer windows that were not used for calibration.
 
-| Komoditas | Cakupan 80% | Lebar 80% | Cakupan 95% | Lebar 95% |
+| Commodity | 80% coverage | 80% width | 95% coverage | 95% width |
 |---|---|---|---|---|
-| Bawang Merah | 85,0% | 27,0% harga | 97,4% | 44,4% |
-| Beras Premium | 82,4% | 0,6% | 94,8% | 3,4% |
-| Cabe Rawit Merah | 94,7% | 74,5% | 99,1% | 109,4% |
-| Minyak Goreng Kemasan Premium | 93,5% | 2,4% | 98,3% | 8,0% |
-| Telur Ayam Ras | 72,4% | 9,1% | 90,0% | 15,1% |
-| Rata-rata | 85,6% | | 95,9% | |
+| Shallots | 85.0% | 27.0% of price | 97.4% | 44.4% |
+| Premium rice | 82.4% | 0.6% | 94.8% | 3.4% |
+| Cayenne chili | 94.7% | 74.5% | 99.1% | 109.4% |
+| Packaged cooking oil | 93.5% | 2.4% | 98.3% | 8.0% |
+| Chicken eggs | 72.4% | 9.1% | 90.0% | 15.1% |
+| Mean | 85.6% | | 95.9% | |
 
-Rata-rata tepat sasaran. Per komoditas ada catatan: interval telur terlalu sempit karena paruh uji
-lebih bergejolak daripada paruh kalibrasi, interval cabe terlalu lebar dan miring ke atas.
+Coverage is on target on average. Per commodity there are caveats: egg intervals are too narrow
+because the test half was more volatile than the calibration half, chili intervals are too wide and
+skewed upward.
 
-Ablasi fitur kalender hari besar, pembanding Holt-Winters dan SARIMA, serta peta sitasi 13 DOI ada
-di [`docs/bahan_laporan_metodologi_hasil.md`](docs/bahan_laporan_metodologi_hasil.md).
+The holiday-feature ablation, the Holt-Winters and SARIMA comparison, and the map of 13 verified
+DOIs are in [`docs/bahan_laporan_metodologi_hasil.md`](docs/bahan_laporan_metodologi_hasil.md)
+(Indonesian).
 
-## Arsitektur
+## Architecture
 
 ```mermaid
 flowchart LR
-  A[API SPLP<br/>Disperindag Jatim] --> B[ingest.py<br/>60 req/menit]
+  A[SPLP API<br/>East Java trade office] --> B[ingest.py<br/>60 req/min]
   B --> C[(siskaperbapo<br/>harga_kabkota)]
   C --> D[02_build_clean.sql<br/>04_build_anomali.sql]
   D --> E[(analytics<br/>harga_clean_harian<br/>anomali_harga)]
-  E --> F[forecast.py<br/>6 model, rolling-origin]
-  F --> G[(analytics<br/>hasil_forecast<br/>evaluasi, interval)]
-  G --> H[Metabase<br/>guest embed JWT]
+  E --> F[forecast.py<br/>6 models, rolling origin]
+  F --> G[(analytics<br/>hasil_forecast<br/>evaluation, intervals)]
+  G --> H[Metabase<br/>signed guest embed]
   G --> I[FastAPI<br/>read-only]
   I --> J[React<br/>Cloudflare Pages]
-  I --> K[LLM<br/>dan pemeriksa angka]
+  I --> K[LLM<br/>with number checker]
   L[Airflow 3<br/>0 1 * * *] -.-> B
 ```
 
-## Menjalankan
+## Running it
 
-Prasyarat: Python 3.11, PostgreSQL 18 berisi salinan tabel `siskaperbapo.harga_kabkota` dan
-`siskaperbapo.harga_provinsi` (tidak disertakan, lihat bagian Data), Docker untuk Metabase, dan
-Node 22 untuk frontend.
+Prerequisites: Python 3.11, PostgreSQL 18 holding a copy of `siskaperbapo.harga_kabkota` and
+`siskaperbapo.harga_provinsi` (not shipped, see Data), Docker for Metabase, and Node 22 for the
+frontend.
 
 ```bash
 pip install -e ".[dev]"
-cp .env.example .env      # koneksi Postgres dan endpoint LLM, lihat komentar di dalamnya
+cp .env.example .env      # Postgres connection and LLM endpoint, see the comments inside
 
-python -m pipeline.run clean      # analytics.harga_clean_harian dan anomali_harga
-python -m pipeline.run evaluate   # rolling-origin 12 jendela, sekitar 35 menit
-python -m pipeline.run forecast   # ramalan 30 hari, model per komoditas x horizon
-python -m pipeline.run narrate    # ringkasan AI dan pemeriksa angka
-# atau seluruhnya: python -m pipeline.run all
+python -m pipeline.run clean      # analytics.harga_clean_harian and anomali_harga
+python -m pipeline.run evaluate   # 12 rolling windows, about 35 minutes
+python -m pipeline.run forecast   # 30-day forecast, model per commodity and horizon
+python -m pipeline.run narrate    # AI summaries with the number checker
+# or all of them: python -m pipeline.run all
 ```
 
-Menarik data baru butuh API key SPLP:
+Pulling new data needs an SPLP API key:
 
 ```bash
 python -m pipeline.run ingest --dari 2026-12-11 --sampai 2026-12-11
 ```
 
-Metabase dan frontend:
+Metabase and the frontend:
 
 ```bash
-docker compose up -d              # Metabase di http://localhost:3000 dan penyaji GeoJSON
-# sekali saja di Metabase: buat akun admin, tambah database PostgreSQL (beri nama, misalnya,
-# "Siskaperbapo"), daftarkan peta jatim_kabkota (URL http://geo/jatim_kabkota.json, kunci kolom
-# `kode`, nama `nama`), lalu buat API key di Admin > Authentication
-python scripts/build_dashboard.py --key-file <file-berisi-api-key> --db-name Siskaperbapo
+docker compose up -d              # Metabase on http://localhost:3000 plus a GeoJSON server
+# one-time setup in Metabase: create the admin account, add the PostgreSQL database (name it,
+# for example, "Siskaperbapo"), register the jatim_kabkota map (URL http://geo/jatim_kabkota.json,
+# key column `kode`, name `nama`), then create an API key under Admin > Authentication
+python scripts/build_dashboard.py --key-file <file-with-api-key> --db-name Siskaperbapo
 
 uvicorn api.main:app --port 8000  # backend
-cd web && npm ci && npm run dev   # frontend di http://localhost:5173
+cd web && npm ci && npm run dev   # frontend on http://localhost:5173
 ```
 
-`scripts/build_dashboard.py` idempoten: kartu dicocokkan per nama, dashboard ditulis ulang utuh, dan
-ID kartu publik yang boleh ditandatangani untuk embed ditulis ke `api/metabase_ids.json`.
+`scripts/build_dashboard.py` is idempotent: cards are matched by name, the dashboards are rewritten
+in full, and the public card IDs that may be signed for embedding are written to
+`api/metabase_ids.json`.
 
-## Uji
+## Tests
 
-Seluruh `tests/` berjalan tanpa database, memakai deret sintetis dan stub Airflow:
+Everything under `tests/` runs without a database, using synthetic series and an Airflow stub:
 
 ```bash
-python -m pytest -q    # 30 uji: pipeline, ingest, narasi, statistik, DAG, API, komoditas
+python -m pytest -q    # 30 tests: pipeline, ingest, narration, statistics, DAG, API, commodity guard
 ```
 
-CI (`.github/workflows/ci.yml`) menjalankan pytest di Python 3.11, memvalidasi
-`deploy/docker-compose.yaml` dengan `docker compose config`, lalu lint dan build `web/`.
+CI (`.github/workflows/ci.yml`) runs pytest on Python 3.11, validates
+`deploy/docker-compose.yaml` with `docker compose config`, then lints and builds `web/`.
 
-## Struktur
+## Layout
 
 ```
-pipeline/   db, ingest (SPLP), forecast (6 model), stat_benchmark, narrate (LLM + pemeriksa angka), run (CLI)
-sql/        01 cek data mentah, 02 bangun tabel bersih, 03 query kartu Metabase, 04 indikator anomali
-api/        FastAPI read-only: ringkasan, tren, wilayah, musiman, evaluasi, guest token Metabase, briefing SSE
-web/        React 19 + Vite 8: dashboard, kartu Metabase embed, Ringkasan AI
-dags/       DAG Airflow 3, enam task harian
-scripts/    build_dashboard.py: bangun kartu dan dashboard Metabase lewat API
-notebooks/  01 EDA dan evaluasi forecast, 02 pembanding Holt-Winters dan SARIMA
-deploy/     compose produksi (Postgres, Metabase, API, Caddy, Airflow) dan runbook VM
-docs/       bahan laporan: poin fakta, delapan tabel terverifikasi, peta sitasi
-assets/     batas 38 kabupaten/kota Jawa Timur (BIG 2026), kunci = kode BPS
-tests/      30 uji tanpa database
+pipeline/   db, ingest (SPLP), forecast (6 models), stat_benchmark, narrate (LLM + number checker), run (CLI)
+sql/        01 raw-data checks, 02 build the clean table, 03 Metabase card queries, 04 price-anomaly indicator
+api/        FastAPI read-only: summary, trend, region, seasonality, evaluation, Metabase guest token, SSE briefing
+web/        React 19 + Vite 8: dashboard, embedded Metabase cards, AI summary panel
+dags/       Airflow 3 DAG with six daily tasks
+scripts/    build_dashboard.py: build Metabase cards and dashboards through the API
+notebooks/  01 EDA and forecast evaluation, 02 Holt-Winters and SARIMA comparison
+deploy/     production compose (Postgres, Metabase, API, Caddy, Airflow) and the VM runbook
+docs/       report material: verified facts, eight tables, citation map
+assets/     boundaries of the 38 East Java regencies (BIG 2026), keyed by BPS code
+tests/      30 tests without a database
 ```
 
-## Metode
+## Method
 
-Ramalan memakai strategi direct multi-horizon: satu LightGBM per horizon h (1 sampai 30 hari),
-dilatih pada 190 deret sekaligus dengan `komoditas` dan `kabkota_id` sebagai fitur kategorikal.
-Fiturnya harga di hari origin, lag 1/7/30 hari, selisih harian dan mingguan, rata-rata 7 hari,
-volatilitas 30 hari, hari dalam minggu, bulan, dan kalender hari besar di tanggal target (tanggal
-dari SKB 3 Menteri, jadi ex-ante). Enam model dinilai di baris uji yang sama: `lightgbm`,
-`lightgbm_delta` (selisih terhadap harga terakhir, penawar jebakan lag-1), `naive`,
-`seasonal_naive`, `ma7`, dan `kombinasi`.
+Forecasting is direct multi-horizon: one LightGBM per horizon h (1 to 30 days), trained across all
+190 series at once with `komoditas` and `kabkota_id` as categorical features. Features are the price
+at the origin day, lags 1/7/30, daily and weekly differences, a 7-day moving average, 30-day
+volatility, day of week, month, and holiday-calendar features at the target date (dates from the
+joint ministerial decree, so they are known ex ante). Six models are scored on identical test rows:
+`lightgbm`, `lightgbm_delta` (difference from the last price, to avoid the lag-1 trap), `naive`,
+`seasonal_naive`, `ma7`, and `kombinasi`.
 
-Evaluasi memakai rolling-origin 12 jendela 30 hari, bukan satu holdout. Untuk deret tidak
-stasioner, holdout berulang memberi taksiran yang paling bisa dipercaya; satu jendela bisa membalik
-kesimpulan hanya karena periodenya berbeda. Metrik utama MASE (Hyndman dan Koehler): MAE dibagi
-rata-rata perubahan harian di periode latih, skalanya sama untuk semua horizon. Signifikansi
-memakai Diebold-Mariano dengan koreksi Harvey-Leybourne-Newbold.
+Evaluation uses rolling origins across 12 windows of 30 days instead of one holdout. For
+non-stationary series, repeated holdouts give the most trustworthy estimate; a single window can
+flip the conclusion just because the period differs. The main metric is MASE (Hyndman and Koehler):
+MAE divided by the mean daily change in the training period, so the scale is identical across
+horizons. Significance uses Diebold-Mariano with the Harvey-Leybourne-Newbold correction.
 
-Indikator anomali mengadaptasi Indicator of Food Price Anomalies FAO: laju tumbuh majemuk kuartalan
-(91 hari) dan tahunan (365 hari) dari rata-rata bergerak 30 hari, distandarkan terhadap riwayat
-deret itu sendiri dengan jendela membesar dan minimal 180 nilai, lalu IPA = 0,4 kuartalan + 0,6
-tahunan. Status: normal < 0,5 <= waspada < 1 <= siaga. FAO memakai data bulanan minimal lima tahun
-dan standarisasi per bulan kalender; di sini data harian sekitar tiga tahun, jadi kenaikan musiman
-ikut terbaca sebagai anomali.
+The anomaly indicator adapts the FAO Indicator of Food Price Anomalies: compound growth over a
+quarter (91 days) and a year (365 days) on a 30-day moving average, standardised against the
+series' own history with an expanding window and at least 180 values, then
+IPA = 0.4 x quarterly + 0.6 x yearly. Status: normal < 0.5 <= alert < 1 <= critical. FAO uses
+monthly data over at least five years with per-calendar-month standardisation; here the data is
+daily over about three years, so seasonal increases also read as anomalies.
 
-Ringkasan AI bekerja dari JSON angka agregat yang dikirim ke endpoint bergaya OpenAI. Semua angka di
-narasi diekstrak lalu dicocokkan ke payload dengan toleransi 0,5% atau 0,5 satuan. Tidak cocok
-berarti satu kali tulis ulang, lalu jatuh ke templat deterministik.
+AI summaries work from a JSON payload of aggregate figures sent to an OpenAI-style endpoint. Every
+number in the generated text is extracted and matched against the payload within 0.5% or 0.5 units.
+A mismatch triggers exactly one rewrite; a second failure falls back to a deterministic template.
 
-## Batasan
+## Limitations
 
-- Data mentah 2023-10-28 s.d. 2026-12-10. Task ingest hanya menarik pembaruan harian kalau
-  `SISKAPERBAPO_APIKEY` diisi; kalau kosong, task dilewati dan task berikutnya memverifikasi
-  kesegaran data yang ada.
-- Ramalan bersifat direct per horizon, bukan rekursif, jadi lintasan antar horizon bisa tidak mulus
-  secara monoton.
-- Model hanya memakai riwayat harga dan kalender. Cuaca, panen, pasokan, dan kebijakan belum masuk;
-  literatur menunjukkan tanpa variabel itu model ML jarang mengalahkan harga terakhir.
-- Hyperparameter LightGBM tetap, belum di-tuning.
-- Pemilihan model dan pelaporan akurasi memakai jendela uji yang sama, jadi akurasi model terpilih
-  sedikit optimistis.
-- Ringkasan AI adalah alat bantu baca, bukan pernyataan resmi pemerintah.
+- Raw data covers 2023-10-28 to 2026-12-10. The ingest task only pulls daily updates when
+  `SISKAPERBAPO_APIKEY` is set; otherwise it is skipped and the next task verifies data freshness.
+- Forecasts are direct per horizon, not recursive, so the trajectory across horizons is not
+  guaranteed to be monotone or smooth.
+- The model only uses price history and the holiday calendar. Weather, harvest, supply, and policy
+  variables are absent; the literature shows that without them, ML rarely beats the last price.
+- LightGBM hyperparameters are fixed and not tuned.
+- Model selection and accuracy reporting use the same test windows, so the selected model's accuracy
+  is slightly optimistic.
+- The AI summary is a reading aid, not an official government statement.
 
-## Rujukan
+## References
 
 - Cerqueira, V., Torgo, L., & Mozetič, I. (2020). Evaluating time series forecasting models.
   *Machine Learning*, 109, 1997-2028. https://doi.org/10.1007/s10994-020-05910-7
@@ -223,18 +225,19 @@ berarti satu kali tulis ulang, lalu jatuh ke templat deterministik.
 - Hyndman, R. J., & Koehler, A. B. (2006). Another look at measures of forecast accuracy.
   *International Journal of Forecasting*, 22(4), 679-688.
   https://doi.org/10.1016/j.ijforecast.2006.03.001
-- Ke, G., Meng, Q., Finley, T., dkk. (2017). LightGBM: a highly efficient gradient boosting decision
-  tree. *NeurIPS*, 30. https://proceedings.neurips.cc/paper_files/paper/2017/hash/6449f44a102fde848669bdd9eb6b76fa-Abstract.html
+- Ke, G., Meng, Q., Finley, T., et al. (2017). LightGBM: a highly efficient gradient boosting
+  decision tree. *NeurIPS*, 30. https://proceedings.neurips.cc/paper_files/paper/2017/hash/6449f44a102fde848669bdd9eb6b76fa-Abstract.html
 - Makridakis, S., Spiliotis, E., & Assimakopoulos, V. (2020). The M4 Competition. *International
   Journal of Forecasting*, 36(1), 54-74. https://doi.org/10.1016/j.ijforecast.2019.04.014
 - Tashman, L. J. (2000). Out-of-sample tests of forecasting accuracy. *International Journal of
   Forecasting*, 16(4), 437-450. https://doi.org/10.1016/S0169-2070(00)00065-0
 
-Rujukan lain yang dipakai (Holt, Winters, Gardner dan McKenzie, Hyndman dan Khandakar, Mahajan dkk.,
-Orozco Cirilo dkk., FAO/UNSD SDG 2.c.1) beserta DOI-nya tercatat di
+Further references used by the method (Holt, Winters, Gardner and McKenzie, Hyndman and Khandakar,
+Mahajan et al., Orozco Cirilo et al., FAO/UNSD SDG 2.c.1) with their DOIs are listed in
 [`docs/bahan_laporan_metodologi_hasil.md`](docs/bahan_laporan_metodologi_hasil.md).
 
-## Lisensi
+## License
 
-Kode berlisensi MIT, lihat [LICENSE](LICENSE). Lisensi itu tidak berlaku untuk data: harga tetap
-milik Siskaperbapo Disperindag Jawa Timur, batas wilayah milik Badan Informasi Geospasial 2026.
+The code is MIT licensed, see [LICENSE](LICENSE). That license does not cover the data: prices
+remain the property of Siskaperbapo at the East Java office of industry and trade, and the
+regency boundaries belong to the Geospatial Information Agency (BIG) 2026.
