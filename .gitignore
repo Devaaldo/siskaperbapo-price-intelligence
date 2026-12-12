@@ -15,3 +15,6 @@ metabase-data/
 # Log lokal
 *.log
 .playwright-mcp/
+
+# ID kartu Metabase per instance (dibuat scripts/build_dashboard.py)
+api/metabase_ids.json

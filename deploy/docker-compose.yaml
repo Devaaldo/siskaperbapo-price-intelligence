@@ -1,0 +1,132 @@
+# Produksi: satu VM Oracle Always Free (Ampere A1, 2 OCPU / 12 GB). Langkah lengkap di deploy/README.md.
+# Hanya Caddy yang dibuka ke internet (80/443); Postgres, API, dan Metabase cuma di jaringan compose.
+#
+#     cd deploy && docker compose up -d --build
+#     docker compose --profile airflow up -d --build   # Airflow, setelah ingest masuk repo (fase D)
+
+services:
+  db:
+    image: postgres:18
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+      METABASE_RO_PASSWORD: ${METABASE_RO_PASSWORD}
+    volumes:
+      # image 18 menyimpan data di /var/lib/postgresql/18/docker, jadi volume dipasang di induknya
+      - pgdata:/var/lib/postgresql
+      - ./initdb:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 10s
+      retries: 10
+
+  metabase:
+    # dikunci ke versi yang dipakai saat dashboard dibangun; image ini multi-arch (arm64 ada)
+    image: metabase/metabase:v0.65.9.3
+    restart: unless-stopped
+    depends_on:
+      db: { condition: service_healthy }
+      geo: { condition: service_started }
+    environment:
+      # data aplikasi Metabase (akun, kartu, dashboard) di Postgres, bukan H2, supaya ikut ter-backup
+      MB_DB_TYPE: postgres
+      MB_DB_HOST: db
+      MB_DB_PORT: 5432
+      MB_DB_DBNAME: metabase
+      MB_DB_USER: ${POSTGRES_USER}
+      MB_DB_PASS: ${POSTGRES_PASSWORD}
+      MB_SITE_URL: https://mb.${DOMAIN}
+      MB_SITE_LOCALE: id
+      MB_ENABLE_EMBEDDING_MODULAR: "true"
+      MB_EMBEDDING_SECRET_KEY: ${METABASE_SECRET_KEY}
+      MB_CUSTOM_GEOJSON: '{"jatim_kabkota":{"name":"Kabupaten/Kota Jawa Timur","url":"http://geo/jatim_kabkota.json","region_key":"kode","region_name":"nama"}}'
+      JAVA_OPTS: -Xmx2g
+
+  geo:
+    # Metabase hanya memuat GeoJSON lewat URL; ini menyajikan assets/ di dalam jaringan compose saja
+    image: nginx:alpine
+    restart: unless-stopped
+    volumes:
+      - ../assets:/usr/share/nginx/html:ro
+
+  api:
+    build:
+      context: ..
+      dockerfile: Dockerfile.api
+    restart: unless-stopped
+    depends_on:
+      db: { condition: service_healthy }
+    environment:
+      PGHOST: db
+      PGPORT: 5432
+      PGDATABASE: ${POSTGRES_DB}
+      PGUSER: ${POSTGRES_USER}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      LLM_BASE_URL: ${LLM_BASE_URL}
+      LLM_API_KEY: ${LLM_API_KEY}
+      LLM_MODEL: ${LLM_MODEL}
+      LLM_REASONING_EFFORT: ${LLM_REASONING_EFFORT}
+      METABASE_SECRET_KEY: ${METABASE_SECRET_KEY}
+      METABASE_PUBLIC_URL: https://mb.${DOMAIN}
+      CORS_ORIGINS: ${FRONTEND_ORIGIN}
+      # ditulis build_dashboard.py di volume, jadi tidak hilang saat image dibangun ulang
+      METABASE_IDS_FILE: /data/metabase_ids.json
+    volumes:
+      - api-data:/data
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on: [api, metabase]
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN}
+      ACME_EMAIL: ${ACME_EMAIL}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+  airflow:
+    build:
+      context: ..
+      dockerfile: Dockerfile.airflow
+    profiles: ["airflow"]
+    restart: unless-stopped
+    command: standalone
+    depends_on:
+      db: { condition: service_healthy }
+    ports:
+      # tanpa login (SIMPLE_AUTH_MANAGER_ALL_ADMINS): hanya lewat SSH tunnel, jangan dibuka ke internet
+      - "127.0.0.1:8080:8080"
+    environment:
+      PYTHONPATH: /opt/airflow/project
+      PGHOST: db
+      PGPORT: 5432
+      PGDATABASE: ${POSTGRES_DB}
+      PGUSER: ${POSTGRES_USER}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      LLM_BASE_URL: ${LLM_BASE_URL}
+      LLM_API_KEY: ${LLM_API_KEY}
+      LLM_MODEL: ${LLM_MODEL}
+      LLM_REASONING_EFFORT: ${LLM_REASONING_EFFORT}
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "true"
+      AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_ALL_ADMINS: "true"
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: "sqlite:////opt/airflow/db/airflow.db"
+    volumes:
+      - ../dags:/opt/airflow/dags:ro
+      - ../pipeline:/opt/airflow/project/pipeline:ro
+      - ../sql:/opt/airflow/project/sql:ro
+      - airflow-data:/opt/airflow/db
+
+volumes:
+  pgdata:
+  api-data:
+  caddy-data:
+  caddy-config:
+  airflow-data:

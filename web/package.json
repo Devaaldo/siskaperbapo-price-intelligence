@@ -1,0 +1,31 @@
+{
+  "name": "pantau-harga-jatim",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "predev": "node -e \"require('fs').copyFileSync('../assets/jatim_kabkota.json','public/jatim_kabkota.json')\"",
+    "dev": "vite",
+    "prebuild": "node -e \"require('fs').copyFileSync('../assets/jatim_kabkota.json','public/jatim_kabkota.json')\"",
+    "build": "tsc -b && vite build",
+    "lint": "oxlint",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "d3-geo": "^3.1.2",
+    "echarts": "^6.1.0",
+    "lucide-react": "^1.90.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/d3-geo": "^3.1.1",
+    "@types/node": "^26.6.6",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "oxlint": "^1.94.0",
+    "typescript": "~7.0.2",
+    "vite": "^8.4.0"
+  }
+}

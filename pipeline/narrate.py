@@ -11,6 +11,8 @@ import logging
 import math
 import os
 import re
+import time
+import urllib.error
 import urllib.request
 
 from .db import query_df
@@ -21,12 +23,14 @@ SYSTEM_PROMPT = (
     "Kamu analis harga pangan Pemerintah Provinsi Jawa Timur. Tulis satu paragraf Bahasa "
     "Indonesia formal berisi 3 kalimat, tanpa markdown, tanpa bullet, tanpa judul. Gunakan "
     "hanya angka yang ada pada data JSON yang diberikan. Jangan menambah angka lain dan "
-    "jangan memberi saran kebijakan."
+    "jangan memberi saran kebijakan. Tulis angka dengan format Indonesia: titik pemisah ribuan, "
+    "koma desimal (Rp69.609; 15,3 persen), dan tanggal seperti 10 Desember 2026."
 )
 
 NUMBER = re.compile(r"\d[\d.,]*")
 ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
-THINK = re.compile(r"<think.*?</think\s*>", re.S | re.I)
+# blok penalaran model: <think> (DeepSeek/Qwen) atau <thought> (Gemma 4)
+THINK = re.compile(r"<(think|thought)\b.*?</\1\s*>", re.S | re.I)
 MIN_CHARS = 120  # narasi 3 kalimat; di bawah ini berarti jawaban kosong atau terpotong
 
 DDL = """
@@ -209,13 +213,24 @@ def call_llm(messages, timeout: int = 90):
     model = os.environ.get("LLM_MODEL", "Elyhall-Lite")
     key = os.environ.get("LLM_API_KEY", "")
     body = {"model": model, "messages": messages, "temperature": 0.2, "max_tokens": 1200, "stream": False}
+    # opsional: Gemini API menerima reasoning_effort; "minimal" memangkas waktu tunggu Gemma 4
+    if os.environ.get("LLM_REASONING_EFFORT"):
+        body["reasoning_effort"] = os.environ["LLM_REASONING_EFFORT"]
     headers = {"Content-Type": "application/json"}
     if key:
         headers["Authorization"] = f"Bearer {key}"
     req = urllib.request.Request(f"{base}/chat/completions", data=json.dumps(body).encode(), headers=headers)
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        jenis = resp.headers.get("content-type", "")
-        raw = resp.read().decode("utf-8")
+    # free tier Gemini sesekali menjawab 503/429 karena penuh sesaat; coba ulang sekali sebelum jatuh ke templat
+    for coba in (1, 2):
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                jenis = resp.headers.get("content-type", "")
+                raw = resp.read().decode("utf-8")
+            break
+        except urllib.error.HTTPError as e:
+            if coba == 2 or e.code not in (429, 503):
+                raise
+            time.sleep(2)
     if "event-stream" not in jenis:
         data = json.loads(raw)
         pilihan = data["choices"][0]
@@ -248,8 +263,13 @@ def template(payload: dict) -> str:
     akurasi = payload.get("akurasi_uji", {})
     kisaran = {r["horizon_hari"]: r for r in payload.get("kisaran_80_persen", [])}
 
+    tgl = payload["tanggal_data"]
+    bulan = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September",
+             "Oktober", "November", "Desember"]
+    tanggal = f"{int(tgl[8:10])} {bulan[int(tgl[5:7]) - 1]} {tgl[:4]}" if len(tgl) >= 10 else tgl
+    nama = payload["komoditas"].split(" / ")[0].lower()
     kalimat = [
-        f"Per {payload['tanggal_data']}, harga {payload['komoditas']} rata-rata "
+        f"Per {tanggal}, harga {nama} rata-rata "
         f"{payload['jumlah_kabkota_disurvei']} kabupaten/kota tercatat "
         f"{_id(payload['harga_rata_provinsi'])} rupiah per {payload['satuan']}."
     ]
@@ -273,19 +293,26 @@ def template(payload: dict) -> str:
     return " ".join(kalimat)
 
 
-# Kembalikan (narasi, status, percobaan, model).
-def compose(payload: dict) -> tuple[str, str, int, str]:
+def compose_bertahap(payload: dict):
+    """
+    Generator tahap penulisan narasi, dipakai pipeline harian dan endpoint web (yang mengalirkan
+    tahap ini ke browser). Event: ("menulis", {percobaan}), ("cek", {percobaan, angka, salah,
+    masalah}), lalu terakhir ("hasil", {narasi, status, percobaan, model}).
+    """
     allowed = flatten_numbers(payload)
     messages = [
         {"role": "system", "content": SYSTEM_PROMPT},
         {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
     ]
     for percobaan in (1, 2):
+        yield "menulis", {"percobaan": percobaan, "model": os.environ.get("LLM_MODEL", "Elyhall-Lite")}
         try:
             teks, model, selesai = call_llm(messages)
         except Exception as exc:  # koneksi, timeout, atau respons tak terduga
             log.warning("%s: LLM gagal (%s), pakai template", payload["komoditas"], exc)
-            return template(payload), "template", percobaan, "template"
+            yield "hasil", {"narasi": template(payload), "status": "template", "percobaan": percobaan,
+                            "model": "template", "alasan": "model bahasa tidak bisa dihubungi"}
+            return
 
         teks = strip_think(teks)
         masalah = []
@@ -296,8 +323,11 @@ def compose(payload: dict) -> tuple[str, str, int, str]:
         salah = check_numbers(teks, allowed)
         if salah:
             masalah.append("angka tidak ada di data: " + ", ".join(salah))
+        yield "cek", {"percobaan": percobaan, "angka": len(NUMBER.findall(teks)), "salah": salah,
+                      "masalah": masalah}
         if not masalah:
-            return teks, "llm", percobaan, model
+            yield "hasil", {"narasi": teks, "status": "llm", "percobaan": percobaan, "model": model}
+            return
 
         log.info("%s: %s", payload["komoditas"], "; ".join(masalah))
         messages += [
@@ -305,7 +335,25 @@ def compose(payload: dict) -> tuple[str, str, int, str]:
             {"role": "user", "content": "Jawaban sebelumnya bermasalah: " + "; ".join(masalah)
                                         + ". Tulis ulang 3 kalimat ringkas, hanya angka dari data JSON."},
         ]
-    return template(payload), "template", 2, "template"
+    yield "hasil", {"narasi": template(payload), "status": "template", "percobaan": 2, "model": "template",
+                    "alasan": "dua draf model memuat angka yang tidak ada di data"}
+
+
+# Kembalikan (narasi, status, percobaan, model).
+def compose(payload: dict) -> tuple[str, str, int, str]:
+    for jenis, isi in compose_bertahap(payload):
+        if jenis == "hasil":
+            return isi["narasi"], isi["status"], isi["percobaan"], isi["model"]
+    raise RuntimeError("compose_bertahap selesai tanpa hasil")
+
+
+def payload_komoditas(conn, komoditas: str) -> dict:
+    snapshot = load_snapshot(conn)
+    g = snapshot[snapshot["komoditas"] == komoditas]
+    if g.empty:
+        raise ValueError(f"{komoditas}: tidak ada data di tanggal terakhir")
+    ramalan = load_forecast(conn)
+    return build_payload(komoditas, g, ramalan[ramalan["komoditas"] == komoditas], load_akurasi(conn))
 
 
 def run(conn, hanya: str | None = None) -> list[dict]:

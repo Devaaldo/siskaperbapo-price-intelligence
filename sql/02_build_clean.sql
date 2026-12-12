@@ -46,7 +46,10 @@ with src as (
            h.bp_id,
            h.komoditas,
            h.kabkota_id,
-           h.kode_kabupaten_kota,
+           -- loader harian tidak selalu mengisi kode (baris sejak 2026-11-02 kosong); tiap kabkota_id
+           -- hanya punya satu kode, jadi diisi dari baris lain kab/kota yang sama
+           coalesce(h.kode_kabupaten_kota,
+                    max(h.kode_kabupaten_kota) over (partition by h.kabkota_id)) as kode_kabupaten_kota,
            h.kabkota,
            h.satuan,
            case when h.avg_price > 0 then h.avg_price::double precision end as harga,

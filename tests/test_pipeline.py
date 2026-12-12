@@ -209,3 +209,21 @@ def test_template_menyebut_kisaran_80_persen():
     teks = narrate.template(payload)
     assert "kisaran 80 persen 24.800 sampai 27.400 rupiah" in teks
     assert narrate.check_numbers(teks, narrate.flatten_numbers(payload)) == []
+
+
+def test_compose_bertahap_lolos_lalu_template_kalau_angka_karangan(monkeypatch):
+    payload = {"komoditas": "X / kg", "satuan": "kg", "tanggal_data": "2026-12-10", "harga_rata_provinsi": 42500,
+               "perubahan_7_hari_persen": 3.2, "perubahan_30_hari_persen": -1.4,
+               "kabkota_termahal": {"nama": "A", "harga": 51000}, "kabkota_termurah": {"nama": "B", "harga": 33000},
+               "jumlah_kabkota_disurvei": 38,
+               "perkiraan_harga": [{"horizon_hari": 7, "harga": 43100}, {"horizon_hari": 30, "harga": 44200}]}
+    benar = ("Harga rata-rata 42.500 rupiah per kg di 38 kabupaten/kota, naik 3,2 persen dalam 7 hari; tertinggi "
+             "51.000 di A dan terendah 33.000 di B. Perkiraan 7 hari 43.100 rupiah.")
+    monkeypatch.setattr(narrate, "call_llm", lambda m, timeout=90: (benar, "tiruan", "stop"))
+    assert [e for e, _ in narrate.compose_bertahap(payload)] == ["menulis", "cek", "hasil"]
+    assert narrate.compose(payload) == (benar, "llm", 1, "tiruan")
+
+    karangan = "Harga naik 99 persen dan akan mencapai 77.777 rupiah dalam waktu dekat menurut perkiraan yang sangat yakin."
+    monkeypatch.setattr(narrate, "call_llm", lambda m, timeout=90: (karangan * 2, "tiruan", "stop"))
+    assert [e for e, _ in narrate.compose_bertahap(payload)] == ["menulis", "cek", "menulis", "cek", "hasil"]
+    assert narrate.compose(payload)[1:] == ("template", 2, "template")

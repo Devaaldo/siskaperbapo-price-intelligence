@@ -1,0 +1,10 @@
+.git
+.env
+*.env
+web
+notebooks
+.venv
+**/__pycache__
+.pytest_cache
+.playwright-mcp
+api/metabase_ids.json

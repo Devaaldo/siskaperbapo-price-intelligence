@@ -1,0 +1,17 @@
+# Sertifikat HTTPS otomatis (Let's Encrypt) untuk dua nama di DuckDNS:
+#   {$DOMAIN}     -> FastAPI (dipanggil frontend di Cloudflare Pages)
+#   mb.{$DOMAIN}  -> Metabase (embed.js + guest embed)
+# DuckDNS mengarahkan semua subdomain *.namamu.duckdns.org ke IP yang sama, jadi mb. tidak perlu didaftarkan.
+{
+	email {$ACME_EMAIL}
+}
+
+{$DOMAIN} {
+	# tanpa encode: respons SSE briefing harus mengalir per event, Caddy otomatis flush text/event-stream
+	reverse_proxy api:8000
+}
+
+mb.{$DOMAIN} {
+	encode zstd gzip
+	reverse_proxy metabase:3000
+}

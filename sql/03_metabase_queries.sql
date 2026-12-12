@@ -195,3 +195,61 @@ select komoditas, nominal as nominal_persen,
        n_obs
 from analytics.cakupan_interval
 order by nominal, komoditas;
+
+-- ================================================================
+-- Dashboard publik "Pantau Harga Jatim" (diembed di web). Satu layar, bahasa awam.
+-- Tren dan peta memakai ulang @tren_forecast dan @peta_harga.
+
+-- @publik_harga
+-- Harga rata-rata provinsi pada tanggal terakhir komoditas ini tersurvei.
+select round(avg(harga)::numeric) as harga
+from analytics.harga_clean_harian
+where komoditas = {{komoditas}}
+  and harga is not null
+  and tanggal = (select max(tanggal) from analytics.harga_clean_harian
+                 where komoditas = {{komoditas}} and harga is not null);
+
+-- @publik_ubah7
+-- Perubahan harga rata-rata provinsi dibanding 7 hari sebelumnya (%). Positif = naik.
+with d as (
+    select tanggal, avg(harga) as h
+    from analytics.harga_clean_harian
+    where komoditas = {{komoditas}} and harga is not null
+    group by tanggal
+)
+, p as (
+    select round(((select h from d order by tanggal desc limit 1)
+                / nullif((select h from d where tanggal = (select max(tanggal) from d) - 7), 0) - 1)::numeric * 100, 1) as v
+)
+-- teks, bukan angka: arah perubahan ditulis dengan kata supaya tidak bergantung pada tanda +/-
+select case when v > 0 then 'Naik ' when v < 0 then 'Turun ' else 'Tetap ' end
+       || replace(abs(v)::text, '.', ',') || '%' as perubahan
+from p;
+
+-- @publik_tidak_biasa
+-- Kab/kota berstatus waspada atau siaga (indikator anomali harga) pada tanggal terakhir.
+select count(*) filter (where status in ('waspada', 'siaga')) as kabkota
+from analytics.anomali_harga
+where komoditas = {{komoditas}}
+  and tanggal = (select max(tanggal) from analytics.anomali_harga);
+
+-- @publik_ujung
+-- 5 kab/kota termahal dan 5 termurah dibanding rata-rata provinsi (%), dua kolom supaya
+-- arah selisih punya warna sendiri.
+with s as (
+    select distinct on (kabkota)
+           replace(kabkota, 'Kabupaten ', 'Kab. ') as wilayah,
+           round(((harga - harga_prov) / nullif(harga_prov, 0) * 100)::numeric, 1) as selisih
+    from analytics.harga_clean_harian
+    where komoditas = {{komoditas}} and harga is not null
+    order by kabkota, tanggal desc
+), u as (
+    (select * from s order by selisih desc limit 5)
+    union all
+    (select * from s order by selisih asc limit 5)
+)
+select wilayah,
+       case when selisih > 0 then selisih end as lebih_mahal,
+       case when selisih <= 0 then selisih end as lebih_murah
+from u
+order by selisih desc;

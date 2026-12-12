@@ -1,0 +1,3 @@
+# skrip dan konfigurasi yang dijalankan di VM Linux harus tetap LF meski di-commit dari Windows
+*.sh text eol=lf
+deploy/** text eol=lf
