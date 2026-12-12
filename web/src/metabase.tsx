@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { API, ambil, type EmbedConfig } from "./api";
 
 /*
@@ -38,18 +38,45 @@ function siapkan(): Promise<EmbedConfig> {
   })));
 }
 
-// kunci kartu = kunci di scripts/build_dashboard.py (KARTU_PUBLIK)
-export function KartuMetabase({ kunci, komoditas, tinggi }: { kunci: string; komoditas: string; tinggi: number }) {
+// kunci kartu = kunci di scripts/build_dashboard.py (KARTU_PUBLIK); lazy-mount agar 4 iframe tidak rebutan saat buka halaman
+export function KartuMetabase({ kunci, komoditas, tinggi, eager = false }: {
+  kunci: string; komoditas: string; tinggi: number; eager?: boolean;
+}) {
+  const wadahRef = useRef<HTMLDivElement>(null);
+  const [aktif, setAktif] = useState(Boolean(eager));
   const [config, setConfig] = useState<EmbedConfig | null>(null);
   const [galat, setGalat] = useState(false);
-  useEffect(() => { siapkan().then(setConfig).catch(() => setGalat(true)); }, []);
+
+  useEffect(() => {
+    if (aktif) return;
+    const el = wadahRef.current;
+    if (!el) return;
+    const io = new IntersectionObserver(
+      ([e]) => { if (e.isIntersecting) { setAktif(true); io.disconnect(); } },
+      { rootMargin: "240px 0px" },
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, [aktif]);
+
+  useEffect(() => {
+    if (!aktif) return;
+    siapkan().then(setConfig).catch(() => setGalat(true));
+  }, [aktif]);
 
   const id = config?.kartu[kunci];
-  if (galat) return <p className="galat">Grafik tidak bisa dimuat karena server Metabase tidak menjawab. Muat ulang halaman sebentar lagi.</p>;
-  if (!config) return <div className="memuat-kotak" style={{ height: tinggi }} aria-busy="true">Memuat…</div>;
-  if (id == null) return <p className="galat">Kartu {kunci} belum dipublikasikan. Jalankan scripts/build_dashboard.py.</p>;
   return (
-    <metabase-question key={`${kunci}-${komoditas}`} question-id={id} with-title="true" with-downloads="false"
-                       custom-context={komoditas} class="embed-kartu" style={{ height: tinggi }} />
+    <div ref={wadahRef}>
+      {galat ? (
+        <p className="galat">Grafik tidak bisa dimuat karena server Metabase tidak menjawab. Muat ulang halaman sebentar lagi.</p>
+      ) : !aktif || !config ? (
+        <div className="memuat-kotak" style={{ height: tinggi }} aria-busy="true">Memuat…</div>
+      ) : id == null ? (
+        <p className="galat">Kartu {kunci} belum dipublikasikan. Jalankan scripts/build_dashboard.py.</p>
+      ) : (
+        <metabase-question key={`${kunci}-${komoditas}`} question-id={id} with-title="true" with-downloads="false"
+                           custom-context={komoditas} class="embed-kartu" style={{ height: tinggi }} />
+      )}
+    </div>
   );
 }

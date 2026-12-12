@@ -40,6 +40,7 @@ def _load_dag_with_stubs():
         def wrap(f):
             def runner(*_a, **_kw):
                 node = _TaskNode(f.__name__)
+                node.function = f
                 captured_tasks[f.__name__] = node
                 return node
 
@@ -98,6 +99,7 @@ def test_dag_konfigurasi_dan_urutan_task():
     assert meta["max_active_runs"] == 1
 
     urutan = [
+        "tarik_data_splp",
         "cek_data_mentah",
         "bangun_clean_dan_anomali",
         "evaluasi_rolling",
@@ -107,3 +109,13 @@ def test_dag_konfigurasi_dan_urutan_task():
     assert list(tasks.keys()) == urutan
     for curr, nxt in zip(urutan, urutan[1:]):
         assert tasks[curr].downstream == [nxt]
+
+
+def test_tarik_data_splp_skip_kalau_apikey_kosong(monkeypatch):
+    from pipeline import db
+
+    monkeypatch.setattr(db, "load_dotenv", lambda *_a, **_kw: None)
+    monkeypatch.delenv("SISKAPERBAPO_APIKEY", raising=False)
+    _, tasks = _load_dag_with_stubs()
+    hasil = tasks["tarik_data_splp"].function()
+    assert hasil["status"] == "skip"

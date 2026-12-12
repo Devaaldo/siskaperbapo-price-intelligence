@@ -77,6 +77,7 @@ Isi `.env` (kata sandi pakai `openssl rand -hex 24`, kunci embed `openssl rand -
 | `POSTGRES_PASSWORD`, `METABASE_RO_PASSWORD` | acak, hex |
 | `METABASE_SECRET_KEY` | 64 karakter hex |
 | `LLM_API_KEY` | Google AI Studio key |
+| `SISKAPERBAPO_APIKEY` | opsional, API key SPLP untuk menarik data harian lewat profil `airflow` |
 
 ## 4. Pindahkan database
 
@@ -110,8 +111,17 @@ docker compose logs -f caddy                   # tunggu "certificate obtained su
 curl https://pantauharga.duckdns.org/api/health
 ```
 
-`/api/health` harus menjawab `{"status":"ok","data_terakhir":"..."}`. Airflow belum dinyalakan (profil `airflow`)
-karena pengambilan data harian belum pindah ke repo ini.
+`/api/health` harus menjawab `{"status":"ok","data_terakhir":"..."}`.
+
+Untuk pembaruan otomatis harian lewat Airflow (`pipeline/ingest.py` + analitik + narasi), isi `SISKAPERBAPO_APIKEY`
+di `deploy/.env` lalu nyalakan profil `airflow`:
+
+```bash
+docker compose --profile airflow up -d --build
+```
+
+UI Airflow hanya dibuka ke `127.0.0.1:8080`, jadi akses melalui SSH tunnel (`ssh -L 8080:127.0.0.1:8080 ubuntu@<IP-VM>`)
+untuk mengaktifkan (unpause) DAG `siskaperbapo_price_intelligence`.
 
 ## 6. Metabase
 

@@ -1,11 +1,11 @@
-# DAG Airflow 3: bangun ulang analytics.* dari data mentah Siskaperbapo setiap pagi.
+# DAG Airflow 3: tarik data harian SPLP lalu bangun ulang analytics.* setiap pagi.
 #
-# DAG ini tidak menarik data. Ingest harian dijalankan terpisah (load.py di repo seal-intern);
-# karena itu task pertama gagal kalau data mentah basi atau bolong, supaya dashboard tidak
-# diam-diam menampilkan angka lama.
+# Jika SISKAPERBAPO_APIKEY belum diisi di environment, task ingest dilewati agar pengujian
+# analitik lokal tetap berjalan, sementara task kedua tetap memvalidasi kesegaran data mentah.
 
 from __future__ import annotations
 
+import os
 from datetime import date, timedelta
 
 import pendulum
@@ -39,6 +39,21 @@ def _jalankan(langkah: str) -> None:
     tags=["siskaperbapo", "price-intelligence", "analytics"],
 )
 def siskaperbapo_price_intelligence():
+    @task(execution_timeout=timedelta(minutes=30))
+    def tarik_data_splp() -> dict[str, object]:
+        from pipeline import db, ingest
+
+        db.load_dotenv()
+        api_key = os.getenv("SISKAPERBAPO_APIKEY", "").strip()
+        if not api_key:
+            return {"status": "skip", "alasan": "SISKAPERBAPO_APIKEY kosong"}
+
+        conn = db.connect()
+        try:
+            return ingest.sync_harian(conn, api_key=api_key)
+        finally:
+            conn.close()
+
     @task
     def cek_data_mentah() -> dict[str, str | int]:
         # gagal kalau data basi atau ada tanggal bolong di 30 hari terakhir
@@ -87,7 +102,7 @@ def siskaperbapo_price_intelligence():
     def buat_ringkasan_ai() -> None:
         _jalankan("step_narrate")
 
-    (cek_data_mentah() >> bangun_clean_dan_anomali() >> evaluasi_rolling()
+    (tarik_data_splp() >> cek_data_mentah() >> bangun_clean_dan_anomali() >> evaluasi_rolling()
      >> jalankan_forecast() >> buat_ringkasan_ai())
 
 

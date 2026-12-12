@@ -1,4 +1,4 @@
-import { BookOpen, Database, Info, LayoutDashboard, Menu, X } from "lucide-react";
+import { BookOpen, Database, ExternalLink, Info, LayoutDashboard, Menu, X } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { KOMODITAS, ambil, type Ikhtisar, type Ringkasan } from "./api";
@@ -44,6 +44,12 @@ export default function App() {
     window.addEventListener("hashchange", ubah);
     return () => window.removeEventListener("hashchange", ubah);
   }, []);
+  useEffect(() => {
+    if (!laci) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setLaci(false); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [laci]);
 
   const judul = HALAMAN.find((h) => h.id === halaman)!.label;
   const info = KOMODITAS.find((k) => k.nilai === komoditas)!;
@@ -161,7 +167,7 @@ function Dashboard({ komoditas }: { komoditas: string }) {
         <p className="kpi-angka">{tidakBiasa != null ? <Hitung ke={tidakBiasa} /> : "…"}<small> dari 38</small></p>
         <p className="label">status waspada atau siaga</p>
       </Kartu>
-      <Kartu kelas="sel-12"><KartuMetabase kunci="publik_tren" komoditas={komoditas} tinggi={TINGGI_METABASE} /></Kartu>
+      <Kartu kelas="sel-12"><KartuMetabase kunci="publik_tren" komoditas={komoditas} tinggi={TINGGI_METABASE} eager /></Kartu>
       <Kartu kelas="sel-6"><KartuMetabase kunci="publik_peta" komoditas={komoditas} tinggi={TINGGI_METABASE} /></Kartu>
       <Kartu kelas="sel-6"><KartuMetabase kunci="publik_ujung" komoditas={komoditas} tinggi={TINGGI_METABASE} /></Kartu>
       <Kartu kelas="sel-12"><KartuMetabase kunci="publik_musiman" komoditas={komoditas} tinggi={TINGGI_METABASE} /></Kartu>
@@ -283,7 +289,22 @@ function HalamanTentang() {
         <p>Dashboard ini memantau harga lima bahan pokok di 38 kabupaten/kota Jawa Timur, memperkirakan harga 30 hari ke
           depan, dan menandai wilayah yang harganya naik tidak biasa.</p>
         <h2>Pembuat</h2>
-        <p>Dibuat oleh Akbar Pradana sebagai proyek akhir magang SEAL.</p>
+        <p>Muhammad Akbar Pradana — mahasiswa Informatika Universitas Jenderal Achmad Yani Yogyakarta (UNJAYA),
+          sebagai proyek akhir magang Data Engineering &amp; Data Science di SEAL (Social Economic Accelerator Lab).</p>
+        <ul className="daftar-garis">
+          <li>
+            <span>Portofolio</span>
+            <a className="tautan-luar" href="https://akbarprdna.my.id" target="_blank" rel="noopener noreferrer">
+              akbarprdna.my.id <ExternalLink size={14} strokeWidth={1.75} aria-hidden="true" />
+            </a>
+          </li>
+          <li>
+            <span>GitHub</span>
+            <a className="tautan-luar" href="https://github.com/Devaaldo" target="_blank" rel="noopener noreferrer">
+              github.com/Devaaldo <ExternalLink size={14} strokeWidth={1.75} aria-hidden="true" />
+            </a>
+          </li>
+        </ul>
       </Kartu>
       <Kartu kelas="sel-5 teks">
         <h2>Dibangun dengan</h2>

@@ -44,6 +44,7 @@ services:
       - ./dags:/opt/airflow/dags:ro
       - ./pipeline:/opt/airflow/project/pipeline:ro
       - ./sql:/opt/airflow/project/sql:ro
+      - ./assets:/opt/airflow/project/assets:ro
       - airflow-data:/opt/airflow/db
 
 volumes:

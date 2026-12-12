@@ -31,15 +31,22 @@ sql/02_build_clean.sql        analytics.harga_clean_harian, idempoten
 sql/03_metabase_queries.sql   16 query kartu dashboard Metabase (blok -- @kunci)
 sql/04_build_anomali.sql      analytics.anomali_harga (indikator anomali IPA), idempoten
 pipeline/db.py                koneksi + query
+pipeline/ingest.py            tarik harian SPLP + pengisian kode_kabupaten_kota
 pipeline/forecast.py          model, evaluasi rolling-origin, pemilihan model, prediksi
+pipeline/stat_benchmark.py    pembanding statistik klasik (Holt-Winters dan SARIMA) + uji DM HLN
 pipeline/narrate.py           ringkasan LLM + pemeriksa angka
 pipeline/run.py               CLI
 scripts/build_dashboard.py                     bangun/perbarui dashboard Metabase lewat API
 notebooks/01_eda_dan_evaluasi_forecast.ipynb   audit DWH, EDA, IPA, uji DM HLN, prediksi & narasi
-dags/siskaperbapo_price_intelligence.py        DAG Airflow 3 (5 task harian: cek mentah s.d. narasi)
+notebooks/02_pembanding_statistik.ipynb        pembanding Holt-Winters & SARIMA di 12 asal tetap
+dags/siskaperbapo_price_intelligence.py        DAG Airflow 3 (6 task harian: ingest SPLP s.d. narasi)
+api/                                           backend FastAPI read-only + guest token Metabase + briefing SSE
+web/                                           frontend publik React + Vite + TypeScript
+deploy/                                        compose produksi (Postgres 18, Metabase, API, Caddy, Airflow)
+docs/bahan_laporan_metodologi_hasil.md         poin fakta & tabel terverifikasi untuk bahan laporan
 Dockerfile.airflow                             image Airflow 3.3.2 dengan libgomp1 & dependensi pipeline
 assets/jatim_kabkota.json                      batas 38 kab/kota Jawa Timur (BIG 2026), kunci = kode BPS
-tests/                                         uji unit tanpa database (pipeline + struktur DAG)
+tests/                                         uji unit tanpa database (pipeline, ingest, statistik, DAG)
 ```
 
 ## Menjalankan
@@ -48,12 +55,13 @@ Dijalankan di PC Elysia (tempat Postgres-nya). Butuh Python 3.11+ dengan
 `pandas`, `lightgbm`, `psycopg2-binary`.
 
 ```bash
-cp .env.example .env      # isi PGPASSWORD, LLM_BASE_URL, LLM_API_KEY
+cp .env.example .env      # isi PGPASSWORD, LLM_BASE_URL, LLM_API_KEY (opsional: SISKAPERBAPO_APIKEY)
+python -m pipeline.run ingest --dari 2026-12-11 --sampai 2026-12-11   # tarik data harian SPLP
 python -m pipeline.run clean      # harga_clean_harian + anomali_harga
 python -m pipeline.run evaluate   # rolling-origin 12 jendela, +-35 menit
 python -m pipeline.run forecast   # ramalan 30 hari, model per horizon dari hasil evaluate
 python -m pipeline.run narrate
-# atau sekaligus: python -m pipeline.run all
+# atau jalankan clean -> evaluate -> forecast -> narrate sekaligus: python -m pipeline.run all
 ```
 
 Metabase:
@@ -78,6 +86,7 @@ Notebook riset dan orkestrasi Airflow 3 opsional:
 
 ```bash
 python -m jupyter nbconvert --to notebook --execute --inplace notebooks/01_eda_dan_evaluasi_forecast.ipynb
+python -m jupyter nbconvert --to notebook --execute --inplace notebooks/02_pembanding_statistik.ipynb
 docker compose --profile airflow up -d --build   # Airflow UI di http://localhost:8080
 ```
 
@@ -153,15 +162,14 @@ Kolom `status` mencatat mana yang lolos (`llm`) dan mana yang jatuh ke `template
 
 ## Batasan
 
-- Data mentah mencakup 2023-10-28 s.d. 2026-12-10 (setelah backfill 39 hari selesai tanpa hari
-  bolong). Pembaruan harian tetap bergantung pada DAG ingest sumber sebelum DAG analitik di
-  `dags/` dijalankan.
+- Data mentah mencakup 2023-10-28 s.d. 2026-12-10. Task `tarik_data_splp` pada DAG Airflow
+  hanya menarik pembaruan harian jika `SISKAPERBAPO_APIKEY` diisi; jika kosong, task dilewati dan
+  `cek_data_mentah` memverifikasi kesegaran data yang ada.
 - Forecast bersifat direct per horizon, bukan rekursif, sehingga lintasan antar horizon bisa
   tidak mulus secara monoton.
 - Model hanya memakai riwayat harga. Variabel luar (cuaca, panen, pasokan, kebijakan) belum
   masuk; literatur menunjukkan tanpa itu ML jarang mengalahkan harga terakhir.
 - Hyperparameter LightGBM tetap, tidak di-tuning.
-- Interval kepercayaan belum dibuat.
 
 ## Hasil terakhir
 
@@ -239,6 +247,24 @@ Interval cabe juga miring ke atas (h = 30: -25% sampai +59%), sesuai lonjakan ha
 lebih sering naik tajam daripada turun tajam. Pada beras dan minyak goreng, harga tidak
 berubah di sebagian besar hari, sehingga interval horizon pendek nyaris nol lebarnya.
 
+### Pembanding statistik (Holt-Winters dan SARIMA)
+
+Diuji pada 12 asal tetap (fixed origin) berjarak 30 hari (`2025-12-15` s.d. `2026-11-10`, meramal
+`h = 1..30`) di `notebooks/02_pembanding_statistik.ipynb` tanpa kebocoran masa depan:
+
+- **Level provinsi (agregat rata-rata harian 5 komoditas):** Holt-Winters tren teredam musiman 7
+  hari mencatat MASE terendah (`0,555 / 3,651 / 5,647 / 12,008` pada `h = 1 / 7 / 14 / 30`)
+  mengungguli `naive` (`0,655 / 4,690 / 7,273 / 12,625`), signifikan pada MAE gabungan 360 hari
+  (`-Rp359,77`, DM-HLN `p = 0,0312`). SARIMA(1,1,1)(0,1,1,7) sempat mencatat MAE terendah di `h = 7`
+  (`Rp1.208,3`), tetapi ekstrapolasinya meleset jauh di `h = 30` (`Rp5.943,9`, kalah signifikan
+  pada Cabe Rawit Merah dengan `p = 0,0303`).
+- **Panel 190 deret kab/kota (asal tetap yang sama):** di tingkat kab/kota yang lebih berisik dan
+  memiliki hari datar, keunggulan Holt-Winters menghilang. `naive` kembali mencatat MASE terendah
+  di semua horizon kunci (`0,764 / 4,045 / 7,077 / 13,050`) dibandingkan Holt-Winters
+  (`1,096 / 4,304 / 7,386 / 13,774`), dengan `holt_winters` kalah signifikan pada Beras Premium
+  (`p < 0,0001`), Minyak Goreng (`p < 0,0001`), dan Telur Ayam Ras (`p = 0,0063`), sementara
+  `kombinasi` tetap menghasilkan MAE rupiah terendah di `h = 30` (`Rp4.038,4` vs `Rp4.442,6`).
+
 ## Rujukan
 
 - Cerqueira, V., Torgo, L., & Mozetič, I. (2020). Evaluating time series forecasting models: an
@@ -246,15 +272,25 @@ berubah di sebagian besar hari, sehingga interval horizon pendek nyaris nol leba
   https://doi.org/10.1007/s10994-020-05910-7
 - Diebold, F. X., & Mariano, R. S. (1995). Comparing predictive accuracy. *Journal of Business &
   Economic Statistics*, 13(3), 253-263. https://doi.org/10.1080/07350015.1995.10524599
+- Gardner, E. S., & McKenzie, E. (1985). Forecasting trends in time series. *Management Science*,
+  31(10), 1237-1246. https://doi.org/10.1287/mnsc.31.10.1237
 - Harvey, D., Leybourne, S., & Newbold, P. (1997). Testing the equality of prediction mean
   squared errors. *International Journal of Forecasting*, 13(2), 281-291.
   https://doi.org/10.1016/S0169-2070(96)00719-4
 - Hewamalage, H., Ackermann, K., & Bergmeir, C. (2023). Forecast evaluation for data
   scientists: common pitfalls and best practices. *Data Mining and Knowledge Discovery*, 37,
   788-832. https://doi.org/10.1007/s10618-022-00894-5
+- Holt, C. C. (2004). Forecasting seasonals and trends by exponentially weighted moving averages.
+  *International Journal of Forecasting*, 20(1), 5-10.
+  https://doi.org/10.1016/j.ijforecast.2003.09.015
+- Hyndman, R. J., & Khandakar, Y. (2008). Automatic time series forecasting: the forecast package
+  for R. *Journal of Statistical Software*, 27(3), 1-22. https://doi.org/10.18637/jss.v027.i03
 - Hyndman, R. J., & Koehler, A. B. (2006). Another look at measures of forecast accuracy.
   *International Journal of Forecasting*, 22(4), 679-688.
   https://doi.org/10.1016/j.ijforecast.2006.03.001
+- Ke, G., Meng, Q., Finley, T., dkk. (2017). LightGBM: a highly efficient gradient boosting
+  decision tree. *Advances in Neural Information Processing Systems*, 30.
+  https://proceedings.neurips.cc/paper_files/paper/2017/hash/6449f44a102fde848669bdd9eb6b76fa-Abstract.html
 - Mahajan, P., dkk. (2026). Forecasting agricultural commodity prices using machine learning
   models. *Discover Informatics*, 1, 15. https://doi.org/10.1007/s44564-026-00015-0
 - Makridakis, S., Spiliotis, E., & Assimakopoulos, V. (2020). The M4 Competition: 100,000 time
@@ -266,3 +302,5 @@ berubah di sebagian besar hari, sehingga interval horizon pendek nyaris nol leba
 - Tashman, L. J. (2000). Out-of-sample tests of forecasting accuracy: an analysis and review.
   *International Journal of Forecasting*, 16(4), 437-450.
   https://doi.org/10.1016/S0169-2070(00)00065-0
+- Winters, P. R. (1960). Forecasting sales by exponentially weighted moving averages. *Management
+  Science*, 6(3), 324-342. https://doi.org/10.1287/mnsc.6.3.324

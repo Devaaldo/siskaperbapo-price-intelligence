@@ -1,4 +1,4 @@
-# CLI: python -m pipeline.run [clean|evaluate|forecast|narrate|all]
+# CLI: python -m pipeline.run [ingest|clean|evaluate|forecast|narrate|all]
 
 from __future__ import annotations
 
@@ -6,9 +6,18 @@ import argparse
 import logging
 from pathlib import Path
 
-from . import db, forecast, narrate
+from . import db, forecast, ingest, narrate
 
 ROOT = Path(__file__).resolve().parent.parent
+
+
+def step_ingest(conn, dari: str | None = None, sampai: str | None = None) -> dict:
+    hasil = ingest.sync_harian(conn, mulai=dari, sampai=sampai)
+    print(
+        f"ingest SPLP: {len(hasil['ditarik'])} hari ditarik "
+        f"({hasil['total_baris_kabkota']:,} baris), {len(hasil['dilewati'])} hari dilewati"
+    )
+    return hasil
 
 
 def step_clean(conn) -> None:
@@ -54,12 +63,16 @@ def step_narrate(conn) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Pipeline analitik harga bahan pokok Jawa Timur")
-    parser.add_argument("step", nargs="?", default="all", choices=["clean", "evaluate", "forecast", "narrate", "all"])
+    parser.add_argument("step", nargs="?", default="all", choices=["ingest", "clean", "evaluate", "forecast", "narrate", "all"])
+    parser.add_argument("--dari", help="Tanggal mulai YYYY-MM-DD (khusus step ingest)")
+    parser.add_argument("--sampai", help="Tanggal akhir YYYY-MM-DD (khusus step ingest)")
     args = parser.parse_args()
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     conn = db.connect()
     try:
+        if args.step == "ingest":
+            step_ingest(conn, dari=args.dari, sampai=args.sampai)
         if args.step in ("clean", "all"):
             step_clean(conn)
         if args.step in ("evaluate", "all"):

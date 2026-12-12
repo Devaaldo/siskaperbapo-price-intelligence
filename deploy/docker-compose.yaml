@@ -2,7 +2,7 @@
 # Hanya Caddy yang dibuka ke internet (80/443); Postgres, API, dan Metabase cuma di jaringan compose.
 #
 #     cd deploy && docker compose up -d --build
-#     docker compose --profile airflow up -d --build   # Airflow, setelah ingest masuk repo (fase D)
+#     docker compose --profile airflow up -d --build   # Airflow harian (ingest SPLP + analitik); butuh SISKAPERBAPO_APIKEY di deploy/.env
 
 services:
   db:
@@ -114,6 +114,7 @@ services:
       LLM_API_KEY: ${LLM_API_KEY}
       LLM_MODEL: ${LLM_MODEL}
       LLM_REASONING_EFFORT: ${LLM_REASONING_EFFORT}
+      SISKAPERBAPO_APIKEY: ${SISKAPERBAPO_APIKEY:-}
       AIRFLOW__CORE__LOAD_EXAMPLES: "false"
       AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "true"
       AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_ALL_ADMINS: "true"
@@ -122,6 +123,7 @@ services:
       - ../dags:/opt/airflow/dags:ro
       - ../pipeline:/opt/airflow/project/pipeline:ro
       - ../sql:/opt/airflow/project/sql:ro
+      - ../assets:/opt/airflow/project/assets:ro
       - airflow-data:/opt/airflow/db
 
 volumes:
