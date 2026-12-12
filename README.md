@@ -316,3 +316,8 @@ Diuji pada 12 asal tetap (fixed origin) berjarak 30 hari (`2025-12-15` s.d. `202
   https://doi.org/10.1016/S0169-2070(00)00065-0
 - Winters, P. R. (1960). Forecasting sales by exponentially weighted moving averages. *Management
   Science*, 6(3), 324-342. https://doi.org/10.1287/mnsc.6.3.324
+
+## Lisensi
+
+Kode berlisensi MIT, lihat `LICENSE`. Data mentah tetap milik sumbernya: harga dari Siskaperbapo
+Disperindag Jawa Timur, batas wilayah dari Badan Informasi Geospasial 2026 (dipakai dengan atribusi).
