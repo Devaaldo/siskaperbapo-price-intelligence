@@ -11,7 +11,7 @@ number is checked back against the data before it is shown. The pipeline, API, a
 complete and tested (30 tests, no database required, CI green); cloud deployment and the written
 report are still pending.
 
-It was built as the final project of a data engineering and data science internship at SEAL
+It was built as the final project of a data science internship at SEAL
 (Social Economic Accelerator Lab).
 
 ## Data

@@ -1,4 +1,4 @@
-import { BookOpen, Database, ExternalLink, Info, LayoutDashboard, Menu, X } from "lucide-react";
+import { BookMarked, BookOpen, Database, ExternalLink, Info, LayoutDashboard, Menu, X } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { KOMODITAS, ambil, type Ikhtisar, type Ringkasan } from "./api";
@@ -18,6 +18,7 @@ const HALAMAN = [
   { id: "data", label: "Data", Ikon: Database },
   { id: "metode", label: "Metode", Ikon: BookOpen },
   { id: "tentang", label: "Tentang", Ikon: Info },
+  { id: "referensi", label: "Referensi", Ikon: BookMarked },
 ] as const;
 type IdHalaman = (typeof HALAMAN)[number]["id"];
 
@@ -112,6 +113,7 @@ export default function App() {
           {halaman === "data" && <HalamanData ikhtisar={ikhtisar} />}
           {halaman === "metode" && <HalamanMetode />}
           {halaman === "tentang" && <HalamanTentang />}
+          {halaman === "referensi" && <HalamanReferensi />}
         </main>
 
         <footer>
@@ -305,7 +307,7 @@ function HalamanTentang() {
           depan, dan menandai wilayah yang harganya naik tidak biasa.</p>
         <h2>Pembuat</h2>
         <p>Muhammad Akbar Pradana, mahasiswa Informatika Universitas Jenderal Achmad Yani Yogyakarta (UNJAYA),
-          sebagai proyek akhir magang Data Engineering &amp; Data Science di SEAL (Social Economic Accelerator Lab).</p>
+          sebagai proyek akhir magang Data Scientist di SEAL (Social Economic Accelerator Lab).</p>
         <ul className="daftar-garis">
           <li>
             <span>Portofolio</span>
@@ -325,6 +327,95 @@ function HalamanTentang() {
         <h2>Dibangun dengan</h2>
         <ul className="daftar-garis">{TUMPUKAN.map((t) => <li key={t}>{t}</li>)}</ul>
       </Kartu>
+    </div>
+  );
+}
+
+/*
+Rujukan halaman Referensi. Delapan entri pertama ada juga di README bagian References;
+sisanya, termasuk definisi SDG 2.c.1 dan sumber data, ada di tabel "Peta Sitasi Terverifikasi"
+pada docs/bahan_laporan_metodologi_hasil.md. Semua DOI sudah dicocokkan lewat
+api.crossref.org, LightGBM lewat OpenAlex, dan dokumen SDG 2.c.1 lewat unstats.un.org.
+*/
+type EntriRujukan = { kutipan: string; tautan?: string };
+
+const SUMBER: EntriRujukan[] = [
+  { kutipan: "Siskaperbapo, Dinas Perindustrian dan Perdagangan Provinsi Jawa Timur. Harga harian bahan pokok di 38 kabupaten/kota.",
+    tautan: "https://siskaperbapo.jatimprov.go.id" },
+  { kutipan: "Badan Informasi Geospasial (2026). Batas wilayah administratif kabupaten/kota Jawa Timur, dikemas dalam dmxsan/indonesia-admin-boundaries." },
+  { kutipan: "FAO dan UNSD. SDG Indicator 2.c.1: Indicator of Food Price Anomalies, metadata indikator.",
+    tautan: "https://unstats.un.org/sdgs/metadata/files/Metadata-02-0c-01.pdf" },
+];
+
+const KONTEKS: EntriRujukan[] = [
+  { kutipan: "Mahajan, P., Muley, A., & Fegade, S. (2026). Forecasting agricultural commodity prices using machine learning models. Discover Informatics.",
+    tautan: "https://doi.org/10.1007/s44564-026-00015-0" },
+  { kutipan: "Cirilo, S. O., Vargas-Canales, J. M., & Jarquín, J. L. (2026). Do complex forecasting models beat simple benchmarks? A small-sample case study of wheat, corn, and soybean prices. Forecasting.",
+    tautan: "https://doi.org/10.3390/forecast8050092" },
+];
+
+const PERAMALAN: EntriRujukan[] = [
+  { kutipan: "Holt, C. C. (2004). Forecasting seasonals and trends by exponentially weighted moving averages. International Journal of Forecasting.",
+    tautan: "https://doi.org/10.1016/j.ijforecast.2003.09.015" },
+  { kutipan: "Winters, P. R. (1960). Forecasting sales by exponentially weighted moving averages. Management Science.",
+    tautan: "https://doi.org/10.1287/mnsc.6.3.324" },
+  { kutipan: "Gardner, E. S., & McKenzie, E. (1985). Forecasting trends in time series. Management Science.",
+    tautan: "https://doi.org/10.1287/mnsc.31.10.1237" },
+  { kutipan: "Hyndman, R. J., & Khandakar, Y. (2008). Automatic time series forecasting: the forecast package for R. Journal of Statistical Software.",
+    tautan: "https://doi.org/10.18637/jss.v027.i03" },
+  { kutipan: "Ke, G., Meng, Q., Finley, T., dkk. (2017). LightGBM: a highly efficient gradient boosting decision tree. NeurIPS.",
+    tautan: "https://proceedings.neurips.cc/paper_files/paper/2017/hash/6449f44a102fde848669bdd9eb6b76fa-Abstract.html" },
+  { kutipan: "Makridakis, S., Spiliotis, E., & Assimakopoulos, V. (2020). The M4 Competition: 100,000 time series and 61 forecasting methods. International Journal of Forecasting.",
+    tautan: "https://doi.org/10.1016/j.ijforecast.2019.04.014" },
+];
+
+const EVALUASI: EntriRujukan[] = [
+  { kutipan: "Hyndman, R. J., & Koehler, A. B. (2006). Another look at measures of forecast accuracy. International Journal of Forecasting.",
+    tautan: "https://doi.org/10.1016/j.ijforecast.2006.03.001" },
+  { kutipan: "Tashman, L. J. (2000). Out-of-sample tests of forecasting accuracy: an analysis and review. International Journal of Forecasting.",
+    tautan: "https://doi.org/10.1016/S0169-2070(00)00065-0" },
+  { kutipan: "Cerqueira, V., Torgo, L., & Mozetič, I. (2020). Evaluating time series forecasting models: an empirical study on performance estimation methods. Machine Learning.",
+    tautan: "https://doi.org/10.1007/s10994-020-05910-7" },
+  { kutipan: "Hewamalage, H., Ackermann, K., & Bergmeir, C. (2023). Forecast evaluation for data scientists: common pitfalls and best practices. Data Mining and Knowledge Discovery.",
+    tautan: "https://doi.org/10.1007/s10618-022-00894-5" },
+  { kutipan: "Diebold, F. X., & Mariano, R. S. (1995). Comparing predictive accuracy. Journal of Business & Economic Statistics.",
+    tautan: "https://doi.org/10.1080/07350015.1995.10524599" },
+  { kutipan: "Harvey, D., Leybourne, S., & Newbold, P. (1997). Testing the equality of prediction mean squared errors. International Journal of Forecasting.",
+    tautan: "https://doi.org/10.1016/S0169-2070(96)00719-4" },
+];
+
+// alamat ditampilkan tanpa skema supaya satu baris rujukan tidak melebar
+const tanpaSkema = (u: string) => u.replace(/^https:\/\//, "");
+
+function DaftarRujukan({ judul, entri, kelas }: { judul: string; entri: EntriRujukan[]; kelas: string }) {
+  return (
+    <Kartu kelas={`${kelas} teks`}>
+      <h2>{judul}</h2>
+      <ol className="rujukan">
+        {entri.map((r) => (
+          <li key={r.kutipan}>
+            {r.kutipan}
+            {r.tautan && <> <a href={r.tautan} target="_blank" rel="noopener noreferrer">{tanpaSkema(r.tautan)}</a></>}
+          </li>
+        ))}
+      </ol>
+    </Kartu>
+  );
+}
+
+function HalamanReferensi() {
+  return (
+    <div className="grid">
+      <Kartu kelas="sel-12 teks">
+        <h2>Sumber dan rujukan</h2>
+        <p>Dashboard ini memakai data publik dan cara pengolahan yang bisa diperiksa ulang. Setiap DOI di bawah
+          sudah dicocokkan lewat Crossref, publikasi LightGBM lewat OpenAlex, dan metadata SDG 2.c.1 lewat dokumen
+          resmi UNSD. Daftar lengkap beserta status pemeriksaannya ada di dokumentasi proyek.</p>
+      </Kartu>
+      <DaftarRujukan kelas="sel-6" judul="Sumber data dan definisi" entri={SUMBER} />
+      <DaftarRujukan kelas="sel-6" judul="Konteks harga pangan" entri={KONTEKS} />
+      <DaftarRujukan kelas="sel-12" judul="Metode peramalan" entri={PERAMALAN} />
+      <DaftarRujukan kelas="sel-12" judul="Evaluasi dan uji statistik" entri={EVALUASI} />
     </div>
   );
 }
